@@ -24,10 +24,13 @@
 //! Timers (`poll`) exist only while something is animating: a tab is connecting, transfers are
 //! active or toasts are visible. At rest `poll` returns `false` and schedules no wakeups.
 
+use std::cell::RefCell;
+use std::hash::{Hash, Hasher};
+use std::rc::Rc;
 use std::time::Duration;
 
 use rune::{Key, KeyEvent, LiveRegion, TextEdit, Tx};
-use rustyterm_core::{AuthMethod, ForwardKind, Host};
+use rustyterm_core::{AuthMethod, ForwardKind, Group, Host};
 use uuid::Uuid;
 
 use crate::backend::{KeyInput, TerminalKey};
@@ -58,6 +61,10 @@ pub enum MainView {
     Sftp,
 }
 
+/// Minimum workspace width (window points) for the side-by-side Files dock. Narrower windows
+/// show the Files panel full-window instead of cramming it beside the terminal.
+pub const FILES_DOCK_MIN_W: f32 = 1100.0;
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Overlay {
     None,
@@ -70,6 +77,7 @@ pub enum Overlay {
     ImportExport,
     Settings,
     Palette,
+    SplitMenu,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -470,6 +478,9 @@ impl Default for ImportExportState {
 pub struct PaletteState {
     pub query: TextEdit,
     pub selected: usize,
+    /// Last derived palette rows and the fingerprint of the inputs they came from (query, demo
+    /// vs live backend, hosts, groups, snippets). Presentation-only cache; never serialized.
+    cache: RefCell<Option<(u64, Rc<Vec<PaletteItem>>)>>,
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -660,6 +671,10 @@ pub struct AppState {
     pub sidebar_collapsed: bool,
     pub sidebar_filter: SidebarFilter,
     pub view: MainView,
+    /// Files (SFTP) panel open in the terminal workspace (UI-only, never persisted). Wide
+    /// workspaces dock it beside the terminal; narrower ones show it full-window (see
+    /// [`FILES_DOCK_MIN_W`]).
+    pub files_dock: bool,
 
     // Sessions
     pub tabs: Vec<Tab>,
@@ -718,6 +733,7 @@ impl AppState {
             sidebar_collapsed: false,
             sidebar_filter: SidebarFilter::All,
             view: MainView::Terminal,
+            files_dock: false,
             tabs: Vec::new(),
             active_tab: None,
             split_tab: None,
@@ -837,10 +853,21 @@ impl AppState {
             Overlay::Settings => {
                 self.sec_reset();
             }
+            Overlay::SplitMenu => {}
             Overlay::None => {}
         }
         self.overlay = Overlay::None;
         let _ = tx;
+    }
+
+    /// Open the Split menu (an anchored, non-modal-looking popover) over the workspace. Only
+    /// opens from the plain workspace; returns without changing state if another overlay is up.
+    pub fn open_split_menu(&mut self, return_key: impl Into<String>) {
+        if self.overlay == Overlay::None {
+            self.note_activity();
+            self.overlay = Overlay::SplitMenu;
+            self.overlay_return = return_key.into();
+        }
     }
 
     pub fn open_host_editor(&mut self, host_id: Option<Uuid>, return_key: impl Into<String>) {
@@ -938,6 +965,29 @@ impl AppState {
             .map_or_else(|| "search-trigger".to_owned(), |id| format!("term-{id}"))
     }
 
+    // ----- Split options and the Files dock ---------------------------------------------------
+
+    /// `true` when the Files (SFTP) panel is on screen: the full-window Files view, the dock or
+    /// its narrow-window full-window fallback.
+    #[must_use]
+    pub fn files_panel_open(&self) -> bool {
+        self.view == MainView::Sftp || self.files_dock
+    }
+
+    /// `true` when the Files panel is docked side-by-side beside the terminal: the dock is open,
+    /// the terminal is the view and the workspace is at least [`FILES_DOCK_MIN_W`] wide.
+    #[must_use]
+    pub fn files_dock_side_by_side(&self, width: f32) -> bool {
+        self.files_dock && self.view == MainView::Terminal && width >= FILES_DOCK_MIN_W
+    }
+
+    /// `true` when "Split terminal" can act: another open tab exists or a terminal split is
+    /// already active (so the option can stop it).
+    #[must_use]
+    pub fn terminal_split_available(&self) -> bool {
+        self.split_tab.is_some() || self.tabs.len() >= 2
+    }
+
     // ----- Theme ------------------------------------------------------------------------------
 
     pub fn cycle_theme(&mut self) {
@@ -1028,6 +1078,7 @@ impl AppState {
         self.focus_pane = 0;
         self.focused_terminal = None;
         self.view = MainView::Terminal;
+        self.files_dock = false;
         self.focus_initialized = false;
         self.push_toast(
             ToastKind::Success,
@@ -1072,6 +1123,10 @@ impl AppState {
         self.locked = LockedState::default();
         self.mode = AppMode::Locked;
         self.focus_initialized = false;
+        // The Files dock and row drags never survive a lock, even when tabs are kept.
+        self.files_dock = false;
+        self.sftp_cancel_inline();
+        self.live_cancel_row_drag();
         if self.settings.lock_disconnects {
             self.tabs.clear();
             self.active_tab = None;
@@ -1123,11 +1178,14 @@ impl AppState {
         self.focus_pane = 0;
         self.focused_terminal = Some(id);
         self.view = MainView::Terminal;
+        self.sync_files_dock_host();
         id
     }
 
     /// Focus a tab that already exists, swapping panes when the split tab was clicked.
     pub fn activate_existing(&mut self, id: usize) {
+        // Switching tabs cancels any in-app Files row drag in progress.
+        self.live_cancel_row_drag();
         if self.split_tab == Some(id) {
             let old = self.active_tab;
             self.active_tab = Some(id);
@@ -1142,6 +1200,7 @@ impl AppState {
         self.view = MainView::Terminal;
         self.focused_terminal = Some(id);
         self.focus_initialized = true;
+        self.sync_files_dock_host();
         self.persist_workspace_live();
     }
 
@@ -1159,6 +1218,7 @@ impl AppState {
         let Some(pos) = self.tabs.iter().position(|t| t.id == id) else {
             return;
         };
+        self.live_cancel_row_drag();
         if self.is_live() {
             // Closing a live tab tears down its service pane (if it has one).
             let pane = self.tabs[pos].live.as_ref().and_then(|live| live.pane_id);
@@ -1204,7 +1264,13 @@ impl AppState {
         self.focused_terminal = focused;
         self.focus_initialized = true;
         if self.tabs.is_empty() {
+            // The last tab closed: no host is left to browse, so the Files dock goes away too.
             self.view = MainView::Terminal;
+            self.files_dock = false;
+            self.sftp_cancel_inline();
+            self.live_cancel_row_drag();
+        } else {
+            self.sync_files_dock_host();
         }
         self.persist_workspace_live();
         if let Some(fid) = focused {
@@ -1253,6 +1319,7 @@ impl AppState {
                         // belongs to the new right pane, so put the original active tab back.
                         let id = self.connect_host(&host, false);
                         self.active_tab = Some(active);
+                        self.sync_files_dock_host();
                         self.split_tab = Some(id);
                         self.focus_pane = 1;
                         self.focused_terminal = Some(id);
@@ -1264,7 +1331,7 @@ impl AppState {
                         return;
                     }
                     _ => {
-                        self.push_toast(ToastKind::Info, "Open another host to split the view");
+                        self.push_toast(ToastKind::Info, "Open another tab first");
                         return;
                     }
                 }
@@ -1710,11 +1777,12 @@ impl AppState {
             tx.focus(format!("term-{id}"), false);
         }
 
-        // 2. Active transfers advance while the SFTP panel is on screen; finished ones land in
-        //    their destination folder. Off-screen transfers stay paused so an idle workspace rests.
+        // 2. Active transfers advance while the SFTP panel is on screen (full-window or dock);
+        //    finished ones land in their destination folder. Off-screen transfers stay paused so
+        //    an idle workspace rests.
         let mut finished: Vec<usize> = Vec::new();
         let mut any_active = false;
-        if self.view == MainView::Sftp {
+        if self.files_panel_open() {
             for (i, tr) in self.sftp.transfers.iter_mut().enumerate() {
                 if tr.status == TransferStatus::Active {
                     any_active = true;
@@ -1909,10 +1977,63 @@ fn matches_query(haystack: &str, needle: &str) -> bool {
 }
 
 impl AppState {
-    /// Derive palette rows from the current query. Order: quick connect (if parsable), matching
-    /// hosts, matching snippets (when searching), matching actions.
+    /// Fingerprint of every input [`Self::palette_results`] depends on: query text, backend kind
+    /// (live adds the OpenSSH import action and changes quick-connect copy), hosts with their
+    /// group names, and snippets. Hashing these is allocation-free and avoids rebuilding the
+    /// formatted search haystacks and cloned rows on every frame or keystroke.
+    fn palette_fingerprint(&self) -> u64 {
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        self.palette.query.text.hash(&mut h);
+        self.is_live().hash(&mut h);
+        self.data.hosts.len().hash(&mut h);
+        for host in &self.data.hosts {
+            host.id.hash(&mut h);
+            host.label.hash(&mut h);
+            host.hostname.hash(&mut h);
+            host.port.hash(&mut h);
+            host.username.hash(&mut h);
+            host.group_id.hash(&mut h);
+            host.tags.hash(&mut h);
+        }
+        let mut groups: Vec<&Group> = self.data.groups.iter().collect();
+        groups.sort_by_key(|g| g.id);
+        groups.len().hash(&mut h);
+        for group in &groups {
+            group.id.hash(&mut h);
+            group.name.hash(&mut h);
+        }
+        self.data.snippets.len().hash(&mut h);
+        for snip in &self.data.snippets {
+            snip.id.hash(&mut h);
+            snip.name.hash(&mut h);
+            snip.command.hash(&mut h);
+            snip.description.hash(&mut h);
+        }
+        h.finish()
+    }
+
+    /// Derive palette rows from the current query, cached until an input changes. Order: quick
+    /// connect (if parsable), matching hosts, matching snippets (when searching), matching
+    /// actions.
     #[must_use]
-    pub fn palette_results(&self) -> Vec<PaletteItem> {
+    pub fn palette_results(&self) -> Rc<Vec<PaletteItem>> {
+        let fingerprint = self.palette_fingerprint();
+        let cached = self
+            .palette
+            .cache
+            .borrow()
+            .as_ref()
+            .filter(|(cached, _)| *cached == fingerprint)
+            .map(|(_, results)| Rc::clone(results));
+        if let Some(results) = cached {
+            return results;
+        }
+        let results = Rc::new(self.build_palette_results());
+        *self.palette.cache.borrow_mut() = Some((fingerprint, Rc::clone(&results)));
+        results
+    }
+
+    fn build_palette_results(&self) -> Vec<PaletteItem> {
         use crate::icons::Icon;
         let q = self.palette.query.text.trim();
         let mut items = Vec::new();

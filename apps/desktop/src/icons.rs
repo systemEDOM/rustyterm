@@ -3,6 +3,9 @@
 //! Icons are decorative (`a11y_hidden`); every interactive control carries its own accessible
 //! label and tooltip. No emoji or third-party icon fonts are used.
 
+use std::cell::RefCell;
+use std::collections::HashMap;
+
 use rune::{Color, El, LineCap, Shape, canvas};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -204,17 +207,41 @@ fn spec(kind: Icon) -> IconSpec {
     IconSpec { path, filled }
 }
 
-/// Paint `kind` at `size` points in `color`.
-#[must_use]
-pub fn icon(kind: Icon, color: Color, size: f32) -> El {
-    let spec = spec(kind);
-    let width = if size >= 18.0 {
-        1.7
+type IconShapeKey = (u8, u8, [u32; 4]);
+type IconShapeCache = RefCell<HashMap<IconShapeKey, Shape>>;
+
+thread_local! {
+    /// Parsed and stroked icon geometry, keyed by icon kind, stroke-width bucket and RGBA bits.
+    /// `Shape::stroke_svg`/`fill_svg` parse and tessellate the SVG path on every call, and a view
+    /// rebuild asks for dozens of icons; keeping the finished `Shape` makes each repeat a clone.
+    static ICON_SHAPES: IconShapeCache = RefCell::new(HashMap::new());
+}
+
+fn stroke_width(size: f32) -> (u8, f32) {
+    if size >= 18.0 {
+        (0, 1.7)
     } else if size >= 14.0 {
-        1.55
+        (1, 1.55)
     } else {
-        1.45
-    };
+        (2, 1.45)
+    }
+}
+
+fn cached_shape(kind: Icon, color: Color, bucket: u8, width: f32) -> Shape {
+    let key = (
+        kind as u8,
+        bucket,
+        [
+            color.r.to_bits(),
+            color.g.to_bits(),
+            color.b.to_bits(),
+            color.a.to_bits(),
+        ],
+    );
+    if let Some(shape) = ICON_SHAPES.with(|cache| cache.borrow().get(&key).cloned()) {
+        return shape;
+    }
+    let spec = spec(kind);
     let shape = if spec.filled {
         Shape::new().view_box(24.0, 24.0).fill_svg(spec.path, color)
     } else {
@@ -222,6 +249,17 @@ pub fn icon(kind: Icon, color: Color, size: f32) -> El {
             .view_box(24.0, 24.0)
             .stroke_svg(spec.path, width, LineCap::Round, color)
     };
+    ICON_SHAPES.with(|cache| {
+        cache.borrow_mut().insert(key, shape.clone());
+    });
+    shape
+}
+
+/// Paint `kind` at `size` points in `color`.
+#[must_use]
+pub fn icon(kind: Icon, color: Color, size: f32) -> El {
+    let (bucket, width) = stroke_width(size);
+    let shape = cached_shape(kind, color, bucket, width);
     canvas(shape).size(size, size).a11y_hidden()
 }
 

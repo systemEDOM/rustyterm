@@ -9,9 +9,11 @@
 //! out once per frame and reports its size so the pane can be resized.
 
 use rune::{
-    Color, Cursor, El, KeyEvent, ScrollSpec, Span, TextStyle, Tx, WheelEvent, col, el, rich, row,
-    text,
+    Color, Cursor, El, KeyEvent, ScrollSpec, Span, TextStyle, Tx, WheelEvent, col, el, memo, rich,
+    row, text,
 };
+
+use std::hash::{Hash, Hasher};
 
 use crate::backend::{CursorStyle, SpanStyle, TermColor, TerminalSnapshot};
 use crate::icons::{Icon, icon};
@@ -304,8 +306,42 @@ fn push_styled(
     spans.push(span);
 }
 
+/// Fast FNV-1a hasher for the live grid's memo version (row text and styles are hashed on every
+/// rebuild).
+#[derive(Default)]
+struct GridHasher(u64);
+
+impl Hasher for GridHasher {
+    fn finish(&self) -> u64 {
+        if self.0 == 0 {
+            0xcbf2_9ce4_8422_2325
+        } else {
+            self.0
+        }
+    }
+
+    fn write(&mut self, bytes: &[u8]) {
+        let mut h = if self.0 == 0 {
+            0xcbf2_9ce4_8422_2325
+        } else {
+            self.0
+        };
+        for &byte in bytes {
+            h ^= u64::from(byte);
+            h = h.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+        self.0 = h;
+    }
+}
+
 /// Renders the snapshot's visible viewport as one shaped text run per row; the cursor cell (if
 /// on that row) becomes a styled span. Types come from `TerminalSnapshot::lines` directly.
+///
+/// The grid is memoised under its existing `term-lines-{tab}` key on every input that shapes it
+/// (row text and styles, cursor, focus, font size). A rebuild caused by unrelated state (palette
+/// overlay, toast, settings) reuses the shaped rows instead of re-shaping the whole screen; any
+/// output, scrollback or cursor change alters the version and rebuilds it, so hidden/background
+/// tabs refresh the moment they are rendered again.
 fn live_grid(
     snapshot: &TerminalSnapshot,
     px: f32,
@@ -314,87 +350,101 @@ fn live_grid(
     tab_id: usize,
 ) -> El {
     let style = ts::term(px);
-    let mut body = col()
-        .key(format!("term-lines-{tab_id}"))
-        .w_full()
-        .items_start()
-        .gap(0.0);
-    for (row, line) in snapshot.lines.iter().enumerate() {
-        let cursor = snapshot.cursor.filter(|cur| cur.row == row).map(|cur| {
-            let block = focused && cur.style == CursorStyle::Block;
-            (cur.col, block)
-        });
-        let mut content = String::new();
-        let mut spans: Vec<Span> = Vec::new();
-        let mut column = 0usize;
-        let mut cursor_pending = cursor.map(|(col, block)| (col, block, false));
-        for part in &line.spans {
-            let width = part.text.chars().count();
-            let start_col = column;
-            let end_col = column + width;
-            let hit = match cursor_pending {
-                Some((col, block, false)) if col >= start_col && col < end_col => {
-                    Some((col - start_col, block))
-                }
-                _ => None,
-            };
-            if let Some((local, block)) = hit {
-                let split = part
-                    .text
-                    .char_indices()
-                    .nth(local)
-                    .map(|(byte, _)| byte)
-                    .unwrap_or(part.text.len());
-                let cell_len = part.text[split..].chars().next().map_or(0, char::len_utf8);
-                let (before, rest) = part.text.split_at(split);
-                let (cell, after) = rest.split_at(cell_len);
-                push_styled(
-                    &mut content,
-                    &mut spans,
-                    before,
-                    &part.style,
-                    t,
-                    false,
-                    false,
-                );
-                push_styled(&mut content, &mut spans, cell, &part.style, t, true, block);
-                push_styled(
-                    &mut content,
-                    &mut spans,
-                    after,
-                    &part.style,
-                    t,
-                    false,
-                    false,
-                );
-                if let Some(pending) = cursor_pending.as_mut() {
-                    pending.2 = true;
-                }
-            } else {
-                push_styled(
-                    &mut content,
-                    &mut spans,
-                    &part.text,
-                    &part.style,
-                    t,
-                    false,
-                    false,
-                );
+    let version = {
+        let mut h = GridHasher::default();
+        px.to_bits().hash(&mut h);
+        focused.hash(&mut h);
+        t.dark.hash(&mut h);
+        snapshot.cursor.hash(&mut h);
+        snapshot.lines.len().hash(&mut h);
+        for line in &snapshot.lines {
+            line.spans.len().hash(&mut h);
+            for part in &line.spans {
+                part.text.hash(&mut h);
+                part.style.hash(&mut h);
             }
-            column = end_col;
         }
-        // Cursor at or past the end of the written row: draw it over a trailing space.
-        if let Some((_, block, false)) = cursor_pending
-            && let Some(first) = line.spans.first()
-        {
-            push_styled(&mut content, &mut spans, " ", &first.style, t, true, block);
+        h.finish()
+    };
+    memo(format!("term-lines-{tab_id}"), version, move || {
+        let mut body = col().w_full().items_start().gap(0.0);
+        for (row, line) in snapshot.lines.iter().enumerate() {
+            let cursor = snapshot.cursor.filter(|cur| cur.row == row).map(|cur| {
+                let block = focused && cur.style == CursorStyle::Block;
+                (cur.col, block)
+            });
+            let mut content = String::new();
+            let mut spans: Vec<Span> = Vec::new();
+            let mut column = 0usize;
+            let mut cursor_pending = cursor.map(|(col, block)| (col, block, false));
+            for part in &line.spans {
+                let width = part.text.chars().count();
+                let start_col = column;
+                let end_col = column + width;
+                let hit = match cursor_pending {
+                    Some((col, block, false)) if col >= start_col && col < end_col => {
+                        Some((col - start_col, block))
+                    }
+                    _ => None,
+                };
+                if let Some((local, block)) = hit {
+                    let split = part
+                        .text
+                        .char_indices()
+                        .nth(local)
+                        .map(|(byte, _)| byte)
+                        .unwrap_or(part.text.len());
+                    let cell_len = part.text[split..].chars().next().map_or(0, char::len_utf8);
+                    let (before, rest) = part.text.split_at(split);
+                    let (cell, after) = rest.split_at(cell_len);
+                    push_styled(
+                        &mut content,
+                        &mut spans,
+                        before,
+                        &part.style,
+                        t,
+                        false,
+                        false,
+                    );
+                    push_styled(&mut content, &mut spans, cell, &part.style, t, true, block);
+                    push_styled(
+                        &mut content,
+                        &mut spans,
+                        after,
+                        &part.style,
+                        t,
+                        false,
+                        false,
+                    );
+                    if let Some(pending) = cursor_pending.as_mut() {
+                        pending.2 = true;
+                    }
+                } else {
+                    push_styled(
+                        &mut content,
+                        &mut spans,
+                        &part.text,
+                        &part.style,
+                        t,
+                        false,
+                        false,
+                    );
+                }
+                column = end_col;
+            }
+            // Cursor at or past the end of the written row: draw it over a trailing space.
+            if let Some((_, block, false)) = cursor_pending
+                && let Some(first) = line.spans.first()
+            {
+                push_styled(&mut content, &mut spans, " ", &first.style, t, true, block);
+            }
+            if content.is_empty() {
+                content.push(' ');
+            }
+            body = body.child(rich(content, spans).font(style).color(t.term_fg).nowrap());
         }
-        if content.is_empty() {
-            content.push(' ');
-        }
-        body = body.child(rich(content, spans).font(style).color(t.term_fg).nowrap());
-    }
-    body
+        body
+    })
 }
 
 /// Shared frame for every live tab state: stable key/focus target, layout-driven resize and
@@ -432,8 +482,10 @@ fn live_frame(
         frame.center().gap(10.0).padding(24.0)
     };
     frame
-        .on_layout_tx(move |s: &mut AppState, rect: [f32; 4], _tx: &mut Tx| {
-            s.live_terminal_layout(tab_id, rect[2], rect[3]);
+        .on_layout_tx(move |s: &mut AppState, rect: [f32; 4], tx: &mut Tx| {
+            if !s.live_terminal_layout(tab_id, rect[2], rect[3]) {
+                tx.live_only();
+            }
         })
         .on_wheel(move |s: &mut AppState, ev: WheelEvent, _tx: &mut Tx| {
             s.live_terminal_wheel(tab_id, ev.dy)
@@ -607,9 +659,8 @@ fn live_surface(app: &AppState, tab: &Tab, focused: bool) -> El {
         ConnStatus::Disconnected => live_status_surface(tab, false),
         ConnStatus::Failed => live_status_surface(tab, true),
         ConnStatus::Connected => {
-            let snapshot = tab.live.as_ref().and_then(|live| live.snapshot.clone());
-            let body = match snapshot {
-                Some(snapshot) => live_grid(&snapshot, app.settings.term_px, &td, focused, tab.id),
+            let body = match tab.live.as_ref().and_then(|live| live.snapshot.as_ref()) {
+                Some(snapshot) => live_grid(snapshot, app.settings.term_px, &td, focused, tab.id),
                 None => col().key(format!("term-lines-{}", tab.id)).w_full().child(
                     text("Connected — waiting for the first screen from the remote shell…")
                         .font(ts::SMALL)

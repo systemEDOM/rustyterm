@@ -26,6 +26,14 @@ fn runtime(scene: fn(&mut AppState)) -> Runtime<AppState> {
         .headless_runtime(SIZE, Env::new(true, 1.0))
 }
 
+fn runtime_sized(scene: fn(&mut AppState), size: (f32, f32)) -> Runtime<AppState> {
+    let mut state = AppState::demo();
+    scene(&mut state);
+    App::new(spec())
+        .with_state(state)
+        .headless_runtime(size, Env::new(true, 1.0))
+}
+
 fn type_text(rt: &mut Runtime<AppState>, text: &str) {
     for ch in text.chars() {
         rt.key(KeyEvent::from(Key::Text(ch.to_string())));
@@ -418,22 +426,73 @@ fn split_view_routes_typing_to_the_focused_pane_and_closes_cleanly() {
     let mut rt = runtime(scenes::workspace);
     rt.frame(DT);
 
+    // One tab: the Split menu explains itself instead of firing a dead-end toast. "Split
+    // terminal" is disabled with helper copy until a second tab is open.
     rt.click("toggle-split");
     rt.frame(DT);
-    let right_id = rt.state.split_tab.expect("split opened a second pane");
-    assert_ne!(Some(right_id), rt.state.active_tab);
-    assert_eq!(rt.state.focus_pane, 1);
-
-    settle(&mut rt, 100);
+    assert_eq!(rt.state.overlay, Overlay::SplitMenu);
+    assert!(rt.find("split-menu").is_some(), "the Split menu opens");
     assert_eq!(
-        rt.state.tab(right_id).map(|t| t.status),
+        rt.element_details("split-terminal-help")
+            .and_then(|d| d.displayed_text().map(str::to_owned)),
+        Some("Open another host or tab first.".into()),
+        "the disabled item explains what is missing"
+    );
+    assert!(
+        rt.find("split-terminal-check").is_none(),
+        "split is not active yet"
+    );
+    rt.click("split-terminal");
+    rt.frame(DT);
+    assert!(rt.state.split_tab.is_none(), "disabled item does nothing");
+    assert_eq!(
+        rt.state.overlay,
+        Overlay::SplitMenu,
+        "the menu stays open after a disabled press"
+    );
+    press(&mut rt, Key::Escape);
+    rt.frame(DT);
+    assert_eq!(rt.state.overlay, Overlay::None, "Escape closes the menu");
+    assert!(rt.find("split-menu").is_none());
+
+    // Open a second tab from the sidebar, then bring prod-web-01 back to the front.
+    rt.click("host-row-prod-web-02");
+    settle(&mut rt, 100);
+    assert_eq!(rt.state.tabs.len(), 2, "a second host opens a second tab");
+    rt.click("tab-1");
+    rt.frame(DT);
+    assert_eq!(rt.state.active_tab, Some(1));
+    settle(&mut rt, 20);
+    assert_eq!(
+        rt.state.tab(2).map(|t| t.status),
         Some(ConnStatus::Connected)
     );
+
+    // Split terminal: side by side with the other open tab.
+    rt.click("toggle-split");
+    rt.frame(DT);
+    let help = rt
+        .element_details("split-terminal-help")
+        .and_then(|d| d.displayed_text().map(str::to_owned));
+    assert!(
+        help.as_deref()
+            .is_some_and(|text| text.contains("another open tab")),
+        "the enabled item describes the split: {help:?}"
+    );
+    rt.click("split-terminal");
+    rt.frame(DT);
+    assert_eq!(rt.state.overlay, Overlay::None, "choosing closes the menu");
+    let right_id = rt.state.split_tab.expect("split opened a second pane");
+    assert_eq!(right_id, 2);
+    assert_ne!(Some(right_id), rt.state.active_tab);
+    assert_eq!(rt.state.focus_pane, 1);
+    assert!(rt.find("split-view").is_some());
     assert_eq!(
         rt.state.tab(right_id).map(|t| t.profile.label.clone()),
         Some("prod-web-02".into())
     );
 
+    settle(&mut rt, 60);
     type_text(&mut rt, "hostname");
     press(&mut rt, Key::Enter);
     let right_text = rt
@@ -455,6 +514,28 @@ fn split_view_routes_typing_to_the_focused_pane_and_closes_cleanly() {
         "left pane stayed untouched"
     );
 
+    // The menu marks the active split; choosing the checked item stops splitting.
+    rt.click("toggle-split");
+    rt.frame(DT);
+    assert!(
+        rt.find("split-terminal-check").is_some(),
+        "the active split is shown as on"
+    );
+    rt.click("split-terminal");
+    rt.frame(DT);
+    assert!(
+        rt.state.split_tab.is_none(),
+        "the checked item stops the terminal split"
+    );
+    assert!(rt.find("split-view").is_none());
+    assert_eq!(rt.state.tabs.len(), 2, "stopping the split keeps both tabs");
+
+    // Split again, then close the right pane from its header.
+    rt.click("toggle-split");
+    rt.frame(DT);
+    rt.click("split-terminal");
+    rt.frame(DT);
+    let right_id = rt.state.split_tab.expect("split re-opened");
     rt.click(&format!("pane-close-{right_id}"));
     rt.frame(DT);
     assert!(
@@ -480,6 +561,264 @@ fn split_view_routes_typing_to_the_focused_pane_and_closes_cleanly() {
         rt.state.tabs.is_empty(),
         "lock disconnects sessions by default"
     );
+}
+
+#[test]
+fn split_menu_toggles_and_reflects_the_files_dock() {
+    let mut rt = runtime(scenes::workspace);
+    rt.frame(DT);
+    rt.frame(DT);
+
+    // Dock Files from the Split menu: the dock opens beside the terminal, which stays usable.
+    rt.click("toggle-split");
+    rt.frame(DT);
+    assert!(rt.find("split-menu").is_some());
+    rt.click("dock-files");
+    rt.frame(DT);
+    assert_eq!(rt.state.overlay, Overlay::None, "choosing closes the menu");
+    assert!(rt.state.files_dock, "the Files dock is on");
+    assert_eq!(
+        rt.state.view,
+        MainView::Terminal,
+        "the terminal stays the view"
+    );
+    assert!(rt.find("files-dock").is_some(), "the dock column renders");
+    assert!(
+        rt.find("term-1").is_some(),
+        "the terminal stays rendered beside the dock"
+    );
+    assert!(
+        rt.find("sftp-pane-remote").is_some() && rt.find("sftp-pane-local").is_some(),
+        "both Files panes render in the dock"
+    );
+    let (_, remote_y) = rt.find("sftp-pane-remote").expect("remote pane");
+    let (_, local_y) = rt.find("sftp-pane-local").expect("local pane");
+    assert!(
+        remote_y < local_y,
+        "the dock stacks Remote above Local: {remote_y} < {local_y}"
+    );
+    assert!(
+        rt.find("files-dock-close").is_some() && rt.find("sftp-back").is_none(),
+        "the dock header uses Hide Files, not Back to terminal"
+    );
+
+    // Demo transfers keep advancing while the dock shows them (tick uses files_panel_open).
+    let before = rt
+        .state
+        .sftp
+        .transfers
+        .iter()
+        .find(|t| t.status == TransferStatus::Active)
+        .map(|t| t.done)
+        .unwrap_or(0.0);
+    settle(&mut rt, 30);
+    let after = rt
+        .state
+        .sftp
+        .transfers
+        .iter()
+        .find(|t| t.status == TransferStatus::Active)
+        .map(|t| t.done)
+        .unwrap_or(0.0);
+    assert!(
+        after > before,
+        "an active demo transfer advances while docked: {before} -> {after}"
+    );
+
+    // The terminal beside the dock still takes typed commands.
+    rt.click("term-1");
+    type_text(&mut rt, "uptime");
+    press(&mut rt, Key::Enter);
+    assert!(
+        rt.state
+            .tab(1)
+            .is_some_and(|t| t.visible_text().contains("$ uptime")),
+        "typing reaches the terminal while the dock is open"
+    );
+
+    // Re-opening the menu shows Dock Files checked; choosing it hides the panel.
+    rt.click("toggle-split");
+    rt.frame(DT);
+    assert!(rt.find("dock-files-check").is_some(), "dock shown as on");
+    let help = rt
+        .element_details("dock-files-help")
+        .and_then(|d| d.displayed_text().map(str::to_owned));
+    assert!(
+        help.as_deref()
+            .is_some_and(|text| text.contains("docked beside the terminal")),
+        "checked helper describes the dock: {help:?}"
+    );
+    rt.click("dock-files");
+    rt.frame(DT);
+    assert!(!rt.state.files_dock, "choosing it again hides the dock");
+    assert!(rt.find("files-dock").is_none());
+    assert!(rt.find("term-1").is_some());
+
+    // The Files toolbar button and Ctrl+Shift+S toggle the same dock.
+    let files_mods = Mods {
+        shift: true,
+        ctrl: true,
+        cmd: true,
+        ..Mods::default()
+    };
+    rt.click("open-sftp");
+    rt.frame(DT);
+    assert!(
+        rt.state.files_dock && rt.find("files-dock").is_some(),
+        "the Files button opens the dock"
+    );
+    command(&mut rt, 's', files_mods);
+    rt.frame(DT);
+    assert!(
+        !rt.state.files_dock && rt.find("files-dock").is_none(),
+        "Ctrl+Shift+S hides the dock"
+    );
+    command(&mut rt, 's', files_mods);
+    rt.frame(DT);
+    assert!(
+        rt.state.files_dock && rt.find("files-dock").is_some(),
+        "Ctrl+Shift+S shows the dock"
+    );
+
+    // The dock's Hide Files button closes it and returns to the terminal.
+    rt.click("files-dock-close");
+    rt.frame(DT);
+    assert!(!rt.state.files_dock && rt.find("files-dock").is_none());
+    assert!(rt.find("term-1").is_some());
+
+    // A press outside the menu dismisses it (modal popover), like Escape.
+    rt.click("toggle-split");
+    rt.frame(DT);
+    assert!(rt.find("split-menu").is_some());
+    rt.pointer_move(520.0, 700.0);
+    rt.pointer_down(520.0, 700.0);
+    rt.pointer_up(520.0, 700.0);
+    rt.frame(DT);
+    assert_eq!(
+        rt.state.overlay,
+        Overlay::None,
+        "outside press closes the menu"
+    );
+    assert!(rt.find("split-menu").is_none());
+
+    // Locking clears the dock even when the setting keeps tabs open.
+    rt.update(|s, _| s.settings.lock_disconnects = false);
+    rt.click("open-sftp");
+    rt.frame(DT);
+    assert!(rt.state.files_dock);
+    rt.click("status-lock");
+    rt.frame(DT);
+    assert_eq!(rt.state.mode, AppMode::Locked);
+    assert!(!rt.state.files_dock, "lock drops the Files dock");
+}
+
+#[test]
+fn files_dock_respects_window_width_and_closes_with_the_last_tab() {
+    // Narrow workspace: the Files panel opens full-window instead of a cramped dock.
+    let mut rt = runtime_sized(scenes::workspace, (1000.0, 700.0));
+    rt.frame(DT);
+    rt.frame(DT);
+    rt.click("open-sftp");
+    rt.frame(DT);
+    assert!(rt.state.files_dock && rt.state.files_panel_open());
+    assert!(!rt.state.files_dock_side_by_side(1000.0));
+    assert!(
+        rt.find("files-dock").is_none(),
+        "no side-by-side dock when narrow"
+    );
+    assert!(
+        rt.find("term-1").is_none(),
+        "the terminal yields to the full-window Files view"
+    );
+    assert!(rt.find("sftp-view").is_some());
+    assert!(
+        rt.find("sftp-back").is_some(),
+        "the full-window header offers Back to terminal"
+    );
+    rt.click("toggle-split");
+    rt.frame(DT);
+    let help = rt
+        .element_details("dock-files-help")
+        .and_then(|d| d.displayed_text().map(str::to_owned));
+    assert!(
+        help.as_deref()
+            .is_some_and(|text| text.contains("full window while the window is narrow")),
+        "the menu explains the narrow fallback: {help:?}"
+    );
+    assert!(rt.find("dock-files-check").is_some());
+    press(&mut rt, Key::Escape);
+    rt.frame(DT);
+    rt.click("sftp-back");
+    rt.frame(DT);
+    assert!(!rt.state.files_dock, "Back to terminal closes the fallback");
+    assert!(rt.find("sftp-view").is_none());
+    assert!(rt.find("term-1").is_some());
+
+    // Wide workspace: closing the last tab closes the dock with it.
+    let mut rt = runtime(scenes::workspace);
+    rt.frame(DT);
+    rt.frame(DT);
+    rt.click("open-sftp");
+    rt.frame(DT);
+    assert!(rt.find("files-dock").is_some() && rt.find("term-1").is_some());
+    rt.click("tab-close-1");
+    rt.frame(DT);
+    assert!(rt.state.tabs.is_empty());
+    assert!(!rt.state.files_dock, "the last tab closes the Files dock");
+    assert!(rt.find("files-dock").is_none());
+    assert!(rt.find("empty-session").is_some());
+}
+
+#[test]
+fn terminal_split_and_files_dock_combine_coherently() {
+    let mut rt = runtime(scenes::workspace);
+    rt.frame(DT);
+    rt.click("host-row-prod-web-02");
+    settle(&mut rt, 100);
+    rt.click("tab-1");
+    rt.frame(DT);
+    settle(&mut rt, 20);
+
+    // Terminal split first, then Dock Files: both stay on.
+    rt.click("toggle-split");
+    rt.frame(DT);
+    rt.click("split-terminal");
+    rt.frame(DT);
+    let split_id = rt.state.split_tab.expect("terminal split is on");
+    rt.click("open-sftp");
+    rt.frame(DT);
+    assert!(rt.state.files_dock, "the Files dock opens");
+    assert_eq!(
+        rt.state.split_tab,
+        Some(split_id),
+        "docking keeps the terminal split"
+    );
+    assert!(
+        rt.find("split-view").is_some(),
+        "the terminal split still renders"
+    );
+    assert!(
+        rt.find("files-dock").is_some(),
+        "the dock renders beside it"
+    );
+    let (split_x, _) = rt.find("split-view").expect("split-view");
+    let (dock_x, _) = rt.find("files-dock").expect("files-dock");
+    assert!(split_x < dock_x, "the terminal region is left of the dock");
+
+    // Both show as on; stopping the terminal split keeps the dock.
+    rt.click("toggle-split");
+    rt.frame(DT);
+    assert!(rt.find("split-terminal-check").is_some());
+    assert!(rt.find("dock-files-check").is_some());
+    rt.click("split-terminal");
+    rt.frame(DT);
+    assert!(rt.state.split_tab.is_none());
+    assert!(
+        rt.state.files_dock,
+        "stopping the split keeps the Files dock"
+    );
+    assert!(rt.find("split-view").is_none() && rt.find("files-dock").is_some());
+    assert!(rt.find("term-1").is_some());
 }
 
 // =============================================================================================
@@ -683,6 +1022,97 @@ fn ctrl_shift_n_opens_new_host_and_palette_actions_run() {
     press(&mut rt, Key::Enter);
     assert_eq!(rt.state.overlay, Overlay::Snippets);
     assert_eq!(rt.state.snippets.name.text, "Docker container health");
+}
+
+#[test]
+fn palette_results_cache_reuses_rows_and_invalidates_on_every_input() {
+    let mut s = AppState::demo();
+    s.palette.query.replace_text("docker");
+    let first = s.palette_results();
+    let second = s.palette_results();
+    assert!(
+        std::rc::Rc::ptr_eq(&first, &second),
+        "unchanged inputs reuse the cached rows"
+    );
+    assert!(first.iter().any(|r| r.title == "Docker container health"));
+
+    // Selection is presentation state, not a cache input.
+    s.palette.selected = 1;
+    let after_select = s.palette_results();
+    assert!(std::rc::Rc::ptr_eq(&first, &after_select));
+
+    // Query edits invalidate.
+    s.palette.query.replace_text("dock");
+    let after_query = s.palette_results();
+    assert!(!std::rc::Rc::ptr_eq(&first, &after_query));
+
+    // Snippet data changes invalidate without any explicit cache clear.
+    s.palette.query.replace_text("");
+    let all = s.palette_results();
+    s.data.snippets[0].command = "echo cache-invalidated".into();
+    let after_snippet = s.palette_results();
+    assert!(!std::rc::Rc::ptr_eq(&all, &after_snippet));
+
+    // Host label edits invalidate and show up in the rows.
+    s.data.hosts[0].label = "cache-probe-host".into();
+    let after_host = s.palette_results();
+    assert!(!std::rc::Rc::ptr_eq(&after_snippet, &after_host));
+    assert!(after_host.iter().any(|r| r.title == "cache-probe-host"));
+
+    // Group names feed host details and are part of the fingerprint too.
+    s.data.groups[0].name = "Renamed group".into();
+    let after_group = s.palette_results();
+    assert!(!std::rc::Rc::ptr_eq(&after_host, &after_group));
+}
+
+#[test]
+fn terminal_layout_reports_only_actual_grid_changes() {
+    let mut s = AppState::demo();
+    let profile = s.tabs[0].profile.clone();
+    let id = 99;
+    let tab = crate::terminal::Tab::live_restored(id, profile, 2, 1);
+    s.tabs.push(tab);
+    // 800x600 pt with term_px=13: 98 cols x 29 rows.
+    assert!(
+        s.live_terminal_layout(id, 800.0, 600.0),
+        "first report changes the grid"
+    );
+    {
+        let live = s
+            .tabs
+            .last()
+            .and_then(|t| t.live.as_ref())
+            .expect("live tab");
+        assert_eq!((live.cols, live.rows), (98, 29));
+    }
+    assert!(
+        !s.live_terminal_layout(id, 800.0, 600.0),
+        "same size is unchanged"
+    );
+    assert!(
+        !s.live_terminal_layout(id, 801.0, 600.0),
+        "sub-cell width growth keeps the same columns"
+    );
+    assert!(
+        s.live_terminal_layout(id, 808.0, 600.0),
+        "crossing a cell boundary changes the columns"
+    );
+    assert!(
+        !s.live_terminal_layout(id, 808.0, 610.0),
+        "sub-line height growth keeps the same rows"
+    );
+    assert!(
+        s.live_terminal_layout(id, 808.0, 630.0),
+        "crossing a line boundary changes the rows"
+    );
+    assert!(
+        !s.live_terminal_layout(id, 0.0, 600.0),
+        "invalid sizes are ignored"
+    );
+    assert!(
+        !s.live_terminal_layout(12345, 800.0, 600.0),
+        "missing tabs are ignored"
+    );
 }
 
 // =============================================================================================
@@ -2174,8 +2604,11 @@ mod live {
         assert_eq!(layout.active, Some(1));
         assert!(!layout.split);
 
-        // Split view is persisted too.
+        // Split view is persisted too (chosen from the Split menu).
         rt.click("toggle-split");
+        rt.frame(DT);
+        assert!(rt.find("split-menu").is_some());
+        rt.click("split-terminal");
         rt.frame(DT);
         assert_eq!(rt.state.active_tab, Some(rt.state.tabs[1].id));
         assert_eq!(rt.state.split_tab, Some(rt.state.tabs[0].id));
@@ -4677,5 +5110,1114 @@ mod live {
 
         drop(rt);
         vault.cleanup();
+    }
+
+    // =========================================================================================
+    // In-app Files row drag & drop (Local -> Remote upload, Remote -> Local download)
+    // =========================================================================================
+
+    #[test]
+    fn live_row_drag_classification_and_gates() {
+        use crate::live_dnd::{
+            ROW_DRAG_SLOP, RowDrag, RowDragEnv, RowDrop, classify_row_drag_release, rect_contains,
+            row_drag_gate, row_drag_past_slop, row_drag_target,
+        };
+
+        let local = Some([0.0, 100.0, 300.0, 400.0]);
+        let remote = Some([300.0, 100.0, 300.0, 400.0]);
+        let unlocked = RowDragEnv {
+            live: true,
+            mode: AppMode::Unlocked,
+            overlay: Overlay::None,
+            sftp_connected: true,
+            view_is_sftp: true,
+            inline_open: false,
+        };
+
+        // Slop: a mouse press within Rune's 4 pt per-axis click slop stays a click; beyond it
+        // the gesture is a drag (so Rune suppresses the row's on_press / double click).
+        assert_eq!(ROW_DRAG_SLOP, 4.0);
+        assert!(!row_drag_past_slop(4.0, 3.0, false));
+        assert!(!row_drag_past_slop(-4.0, 4.0, false));
+        assert!(row_drag_past_slop(4.1, 0.0, false));
+        assert!(row_drag_past_slop(0.0, -4.5, false));
+        // Touch uses the larger Euclidean slop (8 pt).
+        assert!(!row_drag_past_slop(5.0, 5.0, true));
+        assert!(row_drag_past_slop(0.0, 8.1, true));
+
+        // Rects: inclusive left/top, exclusive right/bottom; zero-sized rects never match.
+        assert!(rect_contains([10.0, 20.0, 100.0, 50.0], 10.0, 20.0));
+        assert!(rect_contains([10.0, 20.0, 100.0, 50.0], 109.9, 69.9));
+        assert!(!rect_contains([10.0, 20.0, 100.0, 50.0], 110.0, 30.0));
+        assert!(!rect_contains([10.0, 20.0, 100.0, 50.0], 10.0, 70.0));
+        assert!(!rect_contains([10.0, 20.0, 0.0, 50.0], 10.0, 20.0));
+
+        // Target: only the opposite pane counts; the source pane and the outside are None.
+        assert_eq!(
+            row_drag_target(Side::Local, (400.0, 300.0), local, remote),
+            Some(Side::Remote)
+        );
+        assert_eq!(
+            row_drag_target(Side::Local, (100.0, 300.0), local, remote),
+            None,
+            "the source pane is not a target"
+        );
+        assert_eq!(
+            row_drag_target(Side::Local, (700.0, 300.0), local, remote),
+            None,
+            "outside both panes"
+        );
+        assert_eq!(
+            row_drag_target(Side::Remote, (150.0, 300.0), local, remote),
+            Some(Side::Local)
+        );
+        assert_eq!(
+            row_drag_target(Side::Remote, (400.0, 300.0), local, remote),
+            None
+        );
+        assert_eq!(
+            row_drag_target(Side::Local, (400.0, 300.0), local, None),
+            None,
+            "missing target rect"
+        );
+
+        // Local row → remote pane = upload; remote row → local pane = download.
+        assert_eq!(
+            classify_row_drag_release(
+                unlocked,
+                Side::Local,
+                "app.log",
+                false,
+                (400.0, 300.0),
+                local,
+                remote
+            ),
+            Some(RowDrop::Upload {
+                name: "app.log".into(),
+                is_dir: false,
+            })
+        );
+        assert_eq!(
+            classify_row_drag_release(
+                unlocked,
+                Side::Remote,
+                "notes.txt",
+                false,
+                (150.0, 300.0),
+                local,
+                remote
+            ),
+            Some(RowDrop::Download {
+                name: "notes.txt".into(),
+                is_dir: false,
+            })
+        );
+        // Folders still classify so the drop explains why nothing was transferred.
+        assert_eq!(
+            classify_row_drag_release(
+                unlocked,
+                Side::Local,
+                "src",
+                true,
+                (400.0, 300.0),
+                local,
+                remote
+            ),
+            Some(RowDrop::Upload {
+                name: "src".into(),
+                is_dir: true,
+            })
+        );
+        assert_eq!(
+            classify_row_drag_release(
+                unlocked,
+                Side::Remote,
+                "logs",
+                true,
+                (150.0, 300.0),
+                local,
+                remote
+            ),
+            Some(RowDrop::Download {
+                name: "logs".into(),
+                is_dir: true,
+            })
+        );
+        // Same pane and outside drops are no-ops.
+        assert_eq!(
+            classify_row_drag_release(
+                unlocked,
+                Side::Local,
+                "app.log",
+                false,
+                (100.0, 300.0),
+                local,
+                remote
+            ),
+            None
+        );
+        assert_eq!(
+            classify_row_drag_release(
+                unlocked,
+                Side::Remote,
+                "notes.txt",
+                false,
+                (400.0, 300.0),
+                local,
+                remote
+            ),
+            None
+        );
+        assert_eq!(
+            classify_row_drag_release(
+                unlocked,
+                Side::Local,
+                "app.log",
+                false,
+                (400.0, 50.0),
+                local,
+                remote
+            ),
+            None,
+            "above both panes"
+        );
+
+        // Gates: demo, locked, onboarding, overlay open, SFTP disconnected, not the Files view,
+        // inline folder/rename edit.
+        for env in [
+            RowDragEnv {
+                live: false,
+                ..unlocked
+            },
+            RowDragEnv {
+                mode: AppMode::Locked,
+                ..unlocked
+            },
+            RowDragEnv {
+                mode: AppMode::Onboarding,
+                ..unlocked
+            },
+            RowDragEnv {
+                overlay: Overlay::Settings,
+                ..unlocked
+            },
+            RowDragEnv {
+                sftp_connected: false,
+                ..unlocked
+            },
+            RowDragEnv {
+                view_is_sftp: false,
+                ..unlocked
+            },
+            RowDragEnv {
+                inline_open: true,
+                ..unlocked
+            },
+        ] {
+            assert!(!row_drag_gate(env), "{env:?}");
+            assert_eq!(
+                classify_row_drag_release(
+                    env,
+                    Side::Local,
+                    "app.log",
+                    false,
+                    (400.0, 300.0),
+                    local,
+                    remote
+                ),
+                None,
+                "{env:?}"
+            );
+        }
+        assert!(row_drag_gate(unlocked));
+
+        let drag = RowDrag {
+            source: Side::Local,
+            name: "app.log".into(),
+            is_dir: false,
+            pointer: (400.0, 300.0),
+        };
+        assert_eq!(drag.target_side(), Side::Remote);
+    }
+
+    #[test]
+    fn live_row_drag_between_panes_uploads_downloads_and_respects_targets() {
+        use crate::live_dnd::FOLDER_DROP_TOAST;
+        use crate::live_sftp::ReplaceSource;
+
+        let vault = TempVault::new("row-drag");
+        vault
+            .service
+            .create_vault(LIVE_PASSWORD, false)
+            .expect("create vault");
+        let host = vault
+            .service
+            .save_host(
+                HostInput {
+                    label: "drag-host".into(),
+                    hostname: "127.0.0.1".into(),
+                    port: 1,
+                    username: "tester".into(),
+                    auth_method: AuthMethod::Password,
+                    key_id: None,
+                    group_id: None,
+                    tags: Vec::new(),
+                    favorite: false,
+                    notes: String::new(),
+                },
+                None,
+            )
+            .expect("host")
+            .id;
+
+        // Local folder: files plus a subfolder.
+        let local_root = vault.dir.join("local-home");
+        std::fs::create_dir_all(local_root.join("sub")).expect("local dirs");
+        std::fs::write(local_root.join("local-note.txt"), b"local").expect("local file");
+        std::fs::write(local_root.join("conflict.bin"), b"local-conflict").expect("local file");
+
+        let state = AppState::live_with_service(Arc::clone(&vault.service));
+        let mut rt = live_runtime(state);
+        rt.frame(0.0);
+        offline_updater(&mut rt);
+
+        // Open the Files panel; the loopback connect attempt fails fast, then inject a
+        // connected synthetic view (no server needed) and point the local pane at the temp dir.
+        rt.update(move |s, _| s.enter_live_sftp(host));
+        rt.frame(DT);
+        assert!(
+            pump_live(&mut rt, 20_000, |s| {
+                matches!(s.live_sftp_status(), SftpStatus::Error(_))
+            }),
+            "the SFTP connect attempt fails on loopback port 1"
+        );
+        let remote_entry = |name: &str, dir: bool| SftpEntry {
+            name: name.into(),
+            path: format!("/home/dev/{name}"),
+            kind: if dir { SftpKind::Dir } else { SftpKind::File },
+            size: if dir { 0 } else { 123 },
+            modified: Some(1_790_000_000),
+            permissions: None,
+        };
+        let synthetic = SftpView {
+            host_id: host,
+            status: SftpStatus::Connected,
+            cwd: "/home/dev".into(),
+            entries: vec![
+                remote_entry("remote-file.txt", false),
+                remote_entry("conflict.bin", false),
+                remote_entry("remote-dir", true),
+            ],
+            error: None,
+        };
+        rt.update(move |s, _| {
+            if let Some(live) = s.live.as_mut() {
+                live.sftp_view = Some(synthetic.clone());
+            }
+            s.live_apply_sftp_view(&synthetic);
+            s.live_sftp_set_local_folder(local_root.clone());
+        });
+        assert!(
+            pump_live(&mut rt, 15_000, |s| {
+                s.sftp
+                    .entries(Side::Local)
+                    .iter()
+                    .any(|entry| entry.name == "local-note.txt")
+            }),
+            "local listing arrives on the worker thread"
+        );
+        rt.frame(DT);
+        assert_eq!(rt.state.live_sftp_status(), SftpStatus::Connected);
+        assert!(
+            rt.state.live_ui.sftp_rects[0].is_some() && rt.state.live_ui.sftp_rects[1].is_some(),
+            "both pane rects are reported by on_layout_tx: {:?}",
+            rt.state.live_ui.sftp_rects
+        );
+
+        let row_at = |rt: &Runtime<AppState>, side: &str, name: &str| {
+            rt.find(&format!("sftp-{side}-{name}"))
+                .unwrap_or_else(|| panic!("row {side}/{name}"))
+        };
+        let (lx, ly) = rt.find("sftp-pane-local").expect("local pane");
+        let (rx, ry) = rt.find("sftp-pane-remote").expect("remote pane");
+
+        // ----- Local row → Remote pane = upload ----------------------------------------------
+        let (sx, sy) = row_at(&rt, "local", "local-note.txt");
+        rt.pointer_move(sx, sy);
+        rt.frame(DT);
+        rt.pointer_down(sx, sy);
+        rt.frame(DT);
+        assert!(
+            rt.state.live_ui.row_drag.is_none(),
+            "a press alone does not start a drag"
+        );
+        // Movement inside Rune's 4 pt click slop is still a click, not a drag.
+        rt.pointer_move(sx + 3.0, sy + 2.0);
+        rt.frame(DT);
+        assert!(
+            rt.state.live_ui.row_drag.is_none(),
+            "jitter within the click slop does not start a drag"
+        );
+        // Past the slop: the drag starts, selects the row like a file manager, shows the chip.
+        rt.pointer_move(sx + 12.0, sy);
+        rt.frame(DT);
+        let drag = rt.state.live_ui.row_drag.clone().expect("drag started");
+        assert_eq!(
+            (drag.source, drag.name.as_str(), drag.is_dir),
+            (Side::Local, "local-note.txt", false)
+        );
+        assert_eq!(
+            rt.state.sftp.local_sel.as_deref(),
+            Some("local-note.txt"),
+            "dragged row is selected"
+        );
+        assert!(
+            rt.find("sftp-row-drag-chip").is_some(),
+            "floating chip follows the pointer"
+        );
+        // Over the source (Local) pane: no hint, no outline.
+        assert!(rt.find("sftp-row-drop-hint").is_none());
+        assert!(rt.find("sftp-pane-outline-remote").is_none());
+        assert!(rt.find("sftp-pane-outline-local").is_none());
+        // Over the Remote pane: outline + hint on the Remote pane only; the OS drop hover and
+        // the window-level OS import overlay stay untouched.
+        rt.pointer_move(rx, ry);
+        rt.frame(DT);
+        assert!(
+            rt.find("sftp-pane-outline-remote").is_some(),
+            "remote pane outlined while hovering it"
+        );
+        assert!(rt.find("sftp-pane-outline-local").is_none());
+        assert!(
+            rt.find("sftp-row-drop-hint").is_some(),
+            "upload hint on the remote pane"
+        );
+        assert!(rt.find("sftp-drop-hint").is_none(), "no OS-drop hint");
+        assert!(rt.find("sftp-row-drag-chip").is_some());
+        assert_eq!(
+            rt.state.live_ui.drop_hover,
+            DropHover::None,
+            "an in-app drag never sets the OS drop hover"
+        );
+        assert!(
+            rt.find("drop-import-overlay").is_none(),
+            "no window-level OS import overlay for an in-app drag"
+        );
+        // Release over the Remote pane: upload through the existing flow. No SFTP server is
+        // attached in this hermetic test, so the service refuses the transfer; the toast proves
+        // the upload path was reached with the right file (no Replace prompt for a new name).
+        rt.pointer_up(rx, ry);
+        rt.frame(DT);
+        assert!(
+            rt.state.live_ui.row_drag.is_none(),
+            "drag cleared on release"
+        );
+        assert!(rt.find("sftp-row-drag-chip").is_none());
+        assert!(rt.find("sftp-row-drop-hint").is_none());
+        assert!(rt.find("sftp-pane-outline-remote").is_none());
+        assert_eq!(rt.state.overlay, Overlay::None);
+        assert_eq!(rt.state.live_ui.sftp_replace, None);
+        assert!(
+            rt.state.toasts.iter().any(|t| {
+                t.text == "Uploading “local-note.txt”"
+                    || t.text.starts_with("Couldn't start the upload")
+            }),
+            "upload flow started: {:?}",
+            rt.state.toasts.iter().map(|t| &t.text).collect::<Vec<_>>()
+        );
+
+        // ----- Existing remote destination: Replace bar before anything is transferred -------
+        rt.update(|s, _| {
+            s.toasts.clear();
+            s.live_ui.sftp_replace = None;
+        });
+        rt.frame(DT);
+        let (cx, cy) = row_at(&rt, "local", "conflict.bin");
+        rt.pointer_move(cx, cy);
+        rt.frame(DT);
+        rt.pointer_down(cx, cy);
+        rt.frame(DT);
+        rt.pointer_move(rx, ry);
+        rt.frame(DT);
+        assert!(rt.state.live_ui.row_drag.is_some());
+        rt.pointer_up(rx, ry);
+        rt.frame(DT);
+        assert!(rt.state.live_ui.row_drag.is_none());
+        let prompt = rt
+            .state
+            .live_ui
+            .sftp_replace
+            .clone()
+            .expect("Replace prompt for the existing remote file");
+        assert_eq!(prompt.side, Side::Remote);
+        assert_eq!(prompt.name, "conflict.bin");
+        assert_eq!(prompt.also, 0);
+        assert!(matches!(prompt.source, ReplaceSource::Upload { .. }));
+        assert!(
+            rt.state.toasts.is_empty(),
+            "nothing starts before confirming: {:?}",
+            rt.state.toasts.iter().map(|t| &t.text).collect::<Vec<_>>()
+        );
+        rt.frame(DT);
+        assert!(rt.find("sftp-replace-bar").is_some());
+        rt.click("sftp-replace-cancel");
+        rt.frame(DT);
+        assert!(rt.state.live_ui.sftp_replace.is_none());
+
+        // ----- Remote row → Local pane = download --------------------------------------------
+        rt.update(|s, _| s.toasts.clear());
+        rt.frame(DT);
+        let (fx, fy) = row_at(&rt, "remote", "remote-file.txt");
+        rt.pointer_move(fx, fy);
+        rt.frame(DT);
+        rt.pointer_down(fx, fy);
+        rt.frame(DT);
+        rt.pointer_move(lx, ly);
+        rt.frame(DT);
+        let drag = rt
+            .state
+            .live_ui
+            .row_drag
+            .clone()
+            .expect("remote row drag started");
+        assert_eq!(
+            (drag.source, drag.name.as_str(), drag.is_dir),
+            (Side::Remote, "remote-file.txt", false)
+        );
+        assert_eq!(drag.target_side(), Side::Local);
+        assert_eq!(rt.state.sftp.remote_sel.as_deref(), Some("remote-file.txt"));
+        assert!(
+            rt.find("sftp-pane-outline-local").is_some(),
+            "local pane outlined while hovering it"
+        );
+        assert!(rt.find("sftp-pane-outline-remote").is_none());
+        assert!(
+            rt.find("sftp-row-drop-hint").is_some(),
+            "download hint on the local pane"
+        );
+        rt.pointer_up(lx, ly);
+        rt.frame(DT);
+        assert!(rt.state.live_ui.row_drag.is_none());
+        assert!(rt.find("sftp-pane-outline-local").is_none());
+        assert_eq!(rt.state.live_ui.sftp_replace, None);
+        assert!(
+            rt.state.toasts.iter().any(|t| {
+                t.text == "Downloading “remote-file.txt”"
+                    || t.text.starts_with("Couldn't start the download")
+            }),
+            "download flow started: {:?}",
+            rt.state.toasts.iter().map(|t| &t.text).collect::<Vec<_>>()
+        );
+
+        // ----- Existing local destination: Replace & download bar ----------------------------
+        rt.update(|s, _| {
+            s.toasts.clear();
+            s.live_ui.sftp_replace = None;
+        });
+        rt.frame(DT);
+        let (bx, by) = row_at(&rt, "remote", "conflict.bin");
+        rt.pointer_move(bx, by);
+        rt.frame(DT);
+        rt.pointer_down(bx, by);
+        rt.frame(DT);
+        rt.pointer_move(lx, ly);
+        rt.frame(DT);
+        rt.pointer_up(lx, ly);
+        rt.frame(DT);
+        let prompt = rt
+            .state
+            .live_ui
+            .sftp_replace
+            .clone()
+            .expect("Replace prompt for the existing local file");
+        assert_eq!(prompt.side, Side::Local);
+        assert_eq!(prompt.name, "conflict.bin");
+        assert!(
+            matches!(&prompt.source, ReplaceSource::Download { remotes } if remotes.as_slice() == ["conflict.bin"]),
+            "{:?}",
+            prompt.source
+        );
+        assert!(rt.state.toasts.is_empty());
+        rt.frame(DT);
+        assert!(rt.find("sftp-replace-bar").is_some());
+        rt.click("sftp-replace-cancel");
+        rt.frame(DT);
+        assert!(rt.state.live_ui.sftp_replace.is_none());
+
+        // ----- Folders are skipped with the folder-transfer toast (both directions) ----------
+        rt.update(|s, _| {
+            s.toasts.clear();
+            s.live_ui.sftp_replace = None;
+        });
+        rt.frame(DT);
+        let (dx, dy) = row_at(&rt, "remote", "remote-dir");
+        rt.pointer_move(dx, dy);
+        rt.frame(DT);
+        rt.pointer_down(dx, dy);
+        rt.frame(DT);
+        rt.pointer_move(lx, ly);
+        rt.frame(DT);
+        assert!(
+            rt.state
+                .live_ui
+                .row_drag
+                .as_ref()
+                .is_some_and(|drag| drag.is_dir),
+            "folders can be dragged so the skip is explained"
+        );
+        rt.pointer_up(lx, ly);
+        rt.frame(DT);
+        assert!(rt.state.toasts.iter().any(|t| t.text == FOLDER_DROP_TOAST));
+        assert!(rt.state.live_ui.sftp_replace.is_none());
+
+        rt.update(|s, _| s.toasts.clear());
+        rt.frame(DT);
+        let (ux, uy) = row_at(&rt, "local", "sub");
+        rt.pointer_move(ux, uy);
+        rt.frame(DT);
+        rt.pointer_down(ux, uy);
+        rt.frame(DT);
+        rt.pointer_move(rx, ry);
+        rt.frame(DT);
+        rt.pointer_up(rx, ry);
+        rt.frame(DT);
+        assert_eq!(
+            rt.state
+                .toasts
+                .iter()
+                .filter(|t| t.text == FOLDER_DROP_TOAST)
+                .count(),
+            1,
+            "local folder drop shows the folder toast: {:?}",
+            rt.state.toasts.iter().map(|t| &t.text).collect::<Vec<_>>()
+        );
+        assert!(rt.state.live_ui.sftp_replace.is_none());
+
+        // ----- Same-pane and outside drops are no-ops ----------------------------------------
+        rt.update(|s, _| s.toasts.clear());
+        rt.frame(DT);
+        let (sx, sy) = row_at(&rt, "local", "local-note.txt");
+        rt.pointer_move(sx, sy);
+        rt.frame(DT);
+        rt.pointer_down(sx, sy);
+        rt.frame(DT);
+        rt.pointer_move(sx + 20.0, sy);
+        rt.frame(DT);
+        assert!(rt.state.live_ui.row_drag.is_some());
+        rt.pointer_move(lx, ly);
+        rt.frame(DT);
+        assert!(
+            rt.find("sftp-row-drop-hint").is_none(),
+            "no hint over the source pane"
+        );
+        assert!(rt.find("sftp-pane-outline-local").is_none());
+        rt.pointer_up(lx, ly);
+        rt.frame(DT);
+        assert!(rt.state.live_ui.row_drag.is_none());
+        assert!(
+            rt.state.toasts.is_empty(),
+            "same-pane drop is a no-op: {:?}",
+            rt.state.toasts.iter().map(|t| &t.text).collect::<Vec<_>>()
+        );
+        assert!(rt.state.live_ui.sftp_replace.is_none());
+
+        let (ox, oy) = rt.find("status-bar").expect("status bar");
+        rt.pointer_move(sx, sy);
+        rt.frame(DT);
+        rt.pointer_down(sx, sy);
+        rt.frame(DT);
+        rt.pointer_move(rx, ry);
+        rt.frame(DT);
+        assert!(rt.state.live_ui.row_drag.is_some());
+        rt.pointer_move(ox, oy);
+        rt.frame(DT);
+        assert!(
+            rt.find("sftp-row-drop-hint").is_none(),
+            "leaving the panes clears the hover hint"
+        );
+        assert!(rt.find("sftp-pane-outline-remote").is_none());
+        rt.pointer_up(ox, oy);
+        rt.frame(DT);
+        assert!(rt.state.live_ui.row_drag.is_none());
+        assert!(
+            rt.state.toasts.is_empty(),
+            "dropping outside both panes is a no-op: {:?}",
+            rt.state.toasts.iter().map(|t| &t.text).collect::<Vec<_>>()
+        );
+
+        // ----- Escape cancels a held drag; the release does nothing --------------------------
+        rt.pointer_move(sx, sy);
+        rt.frame(DT);
+        rt.pointer_down(sx, sy);
+        rt.frame(DT);
+        rt.pointer_move(rx, ry);
+        rt.frame(DT);
+        assert!(rt.state.live_ui.row_drag.is_some());
+        rt.key(KeyEvent::from(Key::Escape));
+        rt.frame(DT);
+        assert!(
+            rt.state.live_ui.row_drag.is_none(),
+            "Escape cancels the drag"
+        );
+        assert!(rt.find("sftp-row-drag-chip").is_none());
+        rt.pointer_up(rx, ry);
+        rt.frame(DT);
+        assert!(
+            rt.state.toasts.is_empty(),
+            "a cancelled drag never uploads: {:?}",
+            rt.state.toasts.iter().map(|t| &t.text).collect::<Vec<_>>()
+        );
+        assert!(rt.state.live_ui.sftp_replace.is_none());
+
+        // ----- Plain clicks still select (the drag handler does not eat clicks) --------------
+        rt.update(|s, _| {
+            s.toasts.clear();
+            s.sftp.local_sel = None;
+        });
+        rt.frame(DT);
+        rt.pointer_move(sx, sy);
+        rt.frame(DT);
+        rt.pointer_down(sx, sy);
+        rt.frame(DT);
+        rt.pointer_up(sx, sy);
+        rt.frame(DT);
+        assert!(rt.state.live_ui.row_drag.is_none());
+        assert_eq!(
+            rt.state.sftp.local_sel.as_deref(),
+            Some("local-note.txt"),
+            "a plain click still runs the row's on_press"
+        );
+        assert!(rt.state.toasts.is_empty());
+
+        // ----- Inline edit open: rows do not start drags -------------------------------------
+        rt.update(|s, _| {
+            s.sftp.folder_open = true;
+            s.sftp.folder_edit.replace_text("");
+        });
+        rt.frame(DT);
+        let (sx, sy) = row_at(&rt, "local", "local-note.txt");
+        rt.pointer_move(sx, sy);
+        rt.frame(DT);
+        rt.pointer_down(sx, sy);
+        rt.frame(DT);
+        rt.pointer_move(rx, ry);
+        rt.frame(DT);
+        assert!(
+            rt.state.live_ui.row_drag.is_none(),
+            "no row drag while the inline folder/rename bar is open"
+        );
+        rt.pointer_up(rx, ry);
+        rt.frame(DT);
+        assert!(rt.state.toasts.is_empty());
+        rt.update(|s, _| s.sftp.folder_open = false);
+        rt.frame(DT);
+
+        // ----- Disconnect clears an active drag ----------------------------------------------
+        let (sx, sy) = row_at(&rt, "local", "local-note.txt");
+        rt.pointer_move(sx, sy);
+        rt.frame(DT);
+        rt.pointer_down(sx, sy);
+        rt.frame(DT);
+        rt.pointer_move(sx + 20.0, sy);
+        rt.frame(DT);
+        assert!(rt.state.live_ui.row_drag.is_some());
+        let disconnected = SftpView {
+            host_id: host,
+            status: SftpStatus::Disconnected,
+            cwd: String::new(),
+            entries: vec![],
+            error: None,
+        };
+        rt.update(move |s, _| {
+            if let Some(live) = s.live.as_mut() {
+                live.sftp_view = Some(disconnected.clone());
+            }
+            s.live_apply_sftp_view(&disconnected);
+        });
+        rt.frame(DT);
+        assert!(
+            rt.state.live_ui.row_drag.is_none(),
+            "an SFTP disconnect clears the row drag"
+        );
+        rt.pointer_up(sx + 20.0, sy);
+        rt.frame(DT);
+        assert!(rt.find("sftp-row-drag-chip").is_none());
+
+        drop(rt);
+        vault.cleanup();
+    }
+
+    #[test]
+    fn live_files_dock_follows_active_tab_and_row_drag_uploads_in_the_dock() {
+        let vault = TempVault::new("files-dock");
+        vault
+            .service
+            .create_vault(LIVE_PASSWORD, false)
+            .expect("create vault");
+        let save_host = |label: &str, port: u16| {
+            vault
+                .service
+                .save_host(
+                    HostInput {
+                        label: label.into(),
+                        hostname: "127.0.0.1".into(),
+                        port,
+                        username: "tester".into(),
+                        auth_method: AuthMethod::Password,
+                        key_id: None,
+                        group_id: None,
+                        tags: Vec::new(),
+                        favorite: false,
+                        notes: String::new(),
+                    },
+                    None,
+                )
+                .expect("host")
+                .id
+        };
+        let host_a = save_host("dock-a", 1);
+        let host_b = save_host("dock-b", 2);
+
+        let state = AppState::live_with_service(Arc::clone(&vault.service));
+        let mut rt = live_runtime(state);
+        rt.frame(0.0);
+        offline_updater(&mut rt);
+
+        // Two host tabs through the real service (loopback ports refuse later).
+        rt.update(move |s, _| {
+            let rk = s.focus_return_key();
+            let _ = s.open_host(host_a, &rk);
+        });
+        rt.frame(DT);
+        rt.update(move |s, _| {
+            let rk = s.focus_return_key();
+            let _ = s.open_host(host_b, &rk);
+        });
+        rt.frame(DT);
+        assert_eq!(rt.state.tabs.len(), 2);
+        assert_eq!(rt.state.active_tab, Some(2));
+
+        // Files button → dock beside the terminal, attached to the active tab's host (b).
+        rt.click("open-sftp");
+        rt.frame(DT);
+        assert!(rt.state.files_dock, "Files opens the dock");
+        assert_eq!(
+            rt.state.view,
+            MainView::Terminal,
+            "the terminal stays the view"
+        );
+        assert_eq!(rt.state.live_sftp_host_id(), Some(host_b));
+        assert!(rt.find("files-dock").is_some());
+        assert!(
+            rt.find("term-2").is_some(),
+            "the active terminal renders beside the dock"
+        );
+        assert!(
+            rt.find("files-dock-close").is_some(),
+            "the dock shows its compact header with Hide Files"
+        );
+        assert!(
+            rt.find("sftp-back").is_none(),
+            "no full-window Back to terminal button in the dock"
+        );
+        // Loopback port 2 refuses fast: the dock shows the blank state with Connect SFTP.
+        assert!(
+            pump_live(&mut rt, 20_000, |s| {
+                matches!(s.live_sftp_status(), SftpStatus::Error(_))
+            }),
+            "host b connect fails fast on loopback"
+        );
+        rt.frame(DT);
+        assert!(rt.find("sftp-blank").is_some(), "blank state in the dock");
+        assert!(
+            rt.find("sftp-connect").is_some(),
+            "Connect SFTP in the dock"
+        );
+
+        // Switching tabs keeps the dock open and re-attaches it to the new active host.
+        rt.click("tab-1");
+        rt.frame(DT);
+        assert!(rt.state.files_dock, "dock stays open on tab switch");
+        assert_eq!(rt.state.active_tab, Some(1));
+        assert_eq!(
+            rt.state.live_sftp_host_id(),
+            Some(host_a),
+            "dock follows tab 1's host"
+        );
+        assert!(
+            pump_live(&mut rt, 20_000, |s| {
+                matches!(s.live_sftp_status(), SftpStatus::Error(_))
+            }),
+            "host a connect fails fast"
+        );
+        rt.click("tab-2");
+        rt.frame(DT);
+        rt.frame(DT);
+        assert!(rt.state.files_dock);
+        assert_eq!(
+            rt.state.live_sftp_host_id(),
+            Some(host_b),
+            "dock follows tab 2's host"
+        );
+        assert!(
+            pump_live(&mut rt, 5_000, |s| {
+                matches!(s.live_sftp_status(), SftpStatus::Error(_))
+            }),
+            "host b keeps its cached error"
+        );
+
+        // Synthetic connected view for host b + a real temp local folder with one file.
+        let local_root = vault.dir.join("dock-local");
+        std::fs::create_dir_all(&local_root).expect("local dir");
+        std::fs::write(local_root.join("dock-note.txt"), b"dock").expect("local file");
+        let remote_entry = |name: &str, dir: bool| SftpEntry {
+            name: name.into(),
+            path: format!("/home/dev/{name}"),
+            kind: if dir { SftpKind::Dir } else { SftpKind::File },
+            size: if dir { 0 } else { 64 },
+            modified: Some(1_760_000_000),
+            permissions: None,
+        };
+        let synthetic = SftpView {
+            host_id: host_b,
+            status: SftpStatus::Connected,
+            cwd: "/home/dev".into(),
+            entries: vec![
+                remote_entry("remote-dir", true),
+                remote_entry("taken.bin", false),
+            ],
+            error: None,
+        };
+        rt.update(move |s, _| {
+            if let Some(live) = s.live.as_mut() {
+                live.sftp_view = Some(synthetic.clone());
+            }
+            s.live_apply_sftp_view(&synthetic);
+            s.live_sftp_set_local_folder(local_root.clone());
+        });
+        assert!(
+            pump_live(&mut rt, 15_000, |s| {
+                s.sftp
+                    .entries(Side::Local)
+                    .iter()
+                    .any(|e| e.name == "dock-note.txt")
+            }),
+            "local listing arrives on the worker thread"
+        );
+        rt.frame(DT);
+        assert_eq!(rt.state.live_sftp_status(), SftpStatus::Connected);
+
+        // Dock layout: Remote stacked above Local, both reporting their rects for row drags.
+        let (rx, ry) = rt.find("sftp-pane-remote").expect("remote pane");
+        let (_, ly) = rt.find("sftp-pane-local").expect("local pane");
+        assert!(ry < ly, "dock stacks Remote above Local: {ry} < {ly}");
+        let remote_rect = rt.state.live_ui.sftp_rects[1].expect("remote rect reported");
+        let local_rect = rt.state.live_ui.sftp_rects[0].expect("local rect reported");
+        assert!(
+            remote_rect[1] + remote_rect[3] <= local_rect[1] + 1.0,
+            "remote pane sits above the local pane: {remote_rect:?} vs {local_rect:?}"
+        );
+        assert!(
+            rt.find("sftp-toolbar").is_some() && rt.find("sftp-header").is_some(),
+            "dock keeps the header and toolbar"
+        );
+
+        // Row drag inside the dock: Local row → Remote pane starts the upload flow.
+        let (sx, sy) = rt.find("sftp-local-dock-note.txt").expect("local row");
+        rt.pointer_move(sx, sy);
+        rt.frame(DT);
+        rt.pointer_down(sx, sy);
+        rt.frame(DT);
+        rt.pointer_move(rx, ry);
+        rt.frame(DT);
+        assert!(
+            rt.state.live_ui.row_drag.is_some(),
+            "row drag starts in the dock"
+        );
+        assert_eq!(
+            rt.state.live_ui.drop_hover,
+            DropHover::None,
+            "an in-app drag never sets the OS drop hover"
+        );
+        assert!(
+            rt.find("sftp-pane-outline-remote").is_some(),
+            "remote pane outlined while hovering it in the dock"
+        );
+        assert!(rt.find("sftp-row-drop-hint").is_some());
+        assert!(rt.find("sftp-row-drag-chip").is_some());
+        rt.pointer_up(rx, ry);
+        rt.frame(DT);
+        assert!(rt.state.live_ui.row_drag.is_none());
+        assert!(rt.find("sftp-pane-outline-remote").is_none());
+        assert!(
+            rt.state.toasts.iter().any(|t| {
+                t.text == "Uploading “dock-note.txt”"
+                    || t.text.starts_with("Couldn't start the upload")
+            }),
+            "dock row drag reaches the upload flow: {:?}",
+            rt.state.toasts.iter().map(|t| &t.text).collect::<Vec<_>>()
+        );
+
+        // OS drop target in the dock: a folder drop explains itself on the remote pane.
+        rt.update(|s, _| s.toasts.clear());
+        rt.frame(DT);
+        let folder = vault.dir.join("dock-folder");
+        std::fs::create_dir_all(&folder).expect("folder");
+        rt.drag_files(vec![folder.clone()], Some((rx, ry)));
+        rt.frame(DT);
+        assert_eq!(rt.state.live_ui.drop_hover, DropHover::Sftp);
+        assert!(
+            rt.find("sftp-drop-hint").is_some(),
+            "OS drop hint in the dock"
+        );
+        rt.drop_files(vec![folder], Some((rx, ry)));
+        rt.frame(DT);
+        assert!(
+            rt.state.toasts.iter().any(|t| t.text == FOLDER_DROP_TOAST),
+            "folder drop toast in the dock: {:?}",
+            rt.state.toasts.iter().map(|t| &t.text).collect::<Vec<_>>()
+        );
+
+        // Closing tabs keeps the dock while a tab remains and drops it with the last one.
+        let first = rt.state.tabs[0].id;
+        let second = rt.state.tabs[1].id;
+        rt.update(move |s, tx| s.close_tab(first, tx));
+        rt.frame(DT);
+        assert!(rt.state.files_dock, "one tab left keeps the dock");
+        rt.update(move |s, tx| s.close_tab(second, tx));
+        rt.frame(DT);
+        assert!(rt.state.tabs.is_empty());
+        assert!(!rt.state.files_dock, "closing the last tab closes the dock");
+        assert!(rt.find("files-dock").is_none());
+
+        drop(rt);
+        vault.cleanup();
+    }
+
+    #[test]
+    fn live_files_dock_narrow_window_falls_back_to_full_window_files() {
+        let vault = TempVault::new("files-dock-narrow");
+        vault
+            .service
+            .create_vault(LIVE_PASSWORD, false)
+            .expect("create vault");
+        let host = vault
+            .service
+            .save_host(
+                HostInput {
+                    label: "narrow-host".into(),
+                    hostname: "127.0.0.1".into(),
+                    port: 1,
+                    username: "tester".into(),
+                    auth_method: AuthMethod::Password,
+                    key_id: None,
+                    group_id: None,
+                    tags: Vec::new(),
+                    favorite: false,
+                    notes: String::new(),
+                },
+                None,
+            )
+            .expect("host")
+            .id;
+        let state = AppState::live_with_service(Arc::clone(&vault.service));
+        let mut rt = App::new(spec())
+            .with_state(state)
+            .headless_runtime((1000.0, 700.0), Env::new(true, 1.0));
+        rt.frame(0.0);
+        rt.frame(DT);
+        offline_updater(&mut rt);
+        rt.update(move |s, _| {
+            let rk = s.focus_return_key();
+            let _ = s.open_host(host, &rk);
+        });
+        rt.frame(DT);
+        let tab_id = rt.state.tabs[0].id;
+
+        // Ctrl+Shift+S opens the Files panel; on a narrow window it is the full-window view.
+        rt.key(KeyEvent {
+            key: Key::Command('s'),
+            mods: Mods {
+                shift: true,
+                ctrl: true,
+                cmd: true,
+                ..Mods::default()
+            },
+        });
+        rt.frame(DT);
+        assert!(rt.state.files_dock, "the Files panel is requested");
+        assert!(!rt.state.files_dock_side_by_side(1000.0));
+        assert!(
+            rt.find("files-dock").is_none(),
+            "no side-by-side dock when narrow"
+        );
+        assert!(
+            rt.find("sftp-view").is_some(),
+            "the full-window Files view takes its place"
+        );
+        assert!(
+            rt.find("sftp-back").is_some(),
+            "Back to terminal is offered"
+        );
+        assert!(
+            rt.find(&format!("term-{tab_id}")).is_none(),
+            "the terminal yields to the full-window Files view"
+        );
+        assert_eq!(rt.state.live_sftp_host_id(), Some(host));
+        assert!(
+            pump_live(&mut rt, 20_000, |s| {
+                matches!(s.live_sftp_status(), SftpStatus::Error(_))
+            }),
+            "loopback connect fails fast"
+        );
+        rt.frame(DT);
+        assert!(rt.find("sftp-blank").is_some());
+        assert!(rt.find("sftp-connect").is_some());
+
+        // Back to terminal closes the fallback and shows the terminal again.
+        rt.click("sftp-back");
+        rt.frame(DT);
+        assert!(!rt.state.files_dock);
+        assert!(rt.find("sftp-view").is_none());
+        assert!(rt.find(&format!("term-{tab_id}")).is_some());
+        assert_eq!(rt.state.view, MainView::Terminal);
+
+        drop(rt);
+        vault.cleanup();
+    }
+
+    #[test]
+    fn poll_dedupes_pane_activity_hints_per_pane() {
+        use crate::backend::{AppEvent, NoticeLevel};
+        let a = Uuid::new_v4();
+        let b = Uuid::new_v4();
+        let events = vec![
+            AppEvent::PaneActivity { pane_id: a },
+            AppEvent::Data,
+            AppEvent::PaneActivity { pane_id: a },
+            AppEvent::PaneActivity { pane_id: b },
+            AppEvent::PaneActivity { pane_id: b },
+            AppEvent::Notice {
+                level: NoticeLevel::Info,
+                message: "between".into(),
+            },
+            AppEvent::PaneActivity { pane_id: a },
+            AppEvent::Pane { pane_id: a },
+        ];
+        let out = crate::live::dedupe_pane_activity(events);
+        assert_eq!(
+            out,
+            vec![
+                AppEvent::PaneActivity { pane_id: a },
+                AppEvent::Data,
+                AppEvent::PaneActivity { pane_id: b },
+                AppEvent::Notice {
+                    level: NoticeLevel::Info,
+                    message: "between".into()
+                },
+                AppEvent::Pane { pane_id: a },
+            ],
+            "one hint per pane per poll, other events kept in order"
+        );
     }
 }

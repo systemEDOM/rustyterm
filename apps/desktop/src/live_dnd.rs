@@ -1,6 +1,6 @@
-//! Live OS file drag & drop (DND-01, ui-spec §5.16).
+//! Live file drag & drop: OS drops (DND-01, ui-spec §5.16) and in-app Files row drags.
 //!
-//! Rune reports dropped local paths through `El::on_drop_files` / `El::on_drop_hover`; this
+//! Rune reports OS-dropped local paths through `El::on_drop_files` / `El::on_drop_hover`; this
 //! module turns them into actions. The classification is pure (`classify_drop`,
 //! `terminal_drop_text`, `is_import_drop`) so tests cover the rules without a window, and the
 //! thin handlers on `AppState` call them and reuse the existing live flows:
@@ -11,13 +11,21 @@
 //! * anywhere else in the unlocked window → export files open the live Import wizard through the
 //!   same read → probe/plan pipeline as the file picker.
 //!
-//! Drops are disabled while locked/onboarding, in demo mode, or while an overlay modal is open.
+//! In-app row drags use Rune's pointer `El::on_drag` (press → move → release), not OS drops:
+//! dragging a Local pane row onto the Remote pane uploads it and dragging a Remote pane row onto
+//! the Local pane downloads it, through the same upload/download flows. The target test uses the
+//! panes' laid-out window rects (reported by `on_layout_tx`) against the drag pointer, so it
+//! works while the pointer is captured by the source row. Classification is pure
+//! (`classify_row_drag_release`, `row_drag_target`, `row_drag_past_slop`).
+//!
+//! Drops and row drags are disabled while locked/onboarding, in demo mode, or while an overlay
+//! modal is open (row drags also while SFTP is not connected or an inline name edit is open).
 //! Nothing is sent over the network here: paths only leave the machine when the user confirms an
 //! upload or presses Enter after the inserted paths.
 
 use std::path::{Path, PathBuf};
 
-use rune::Tx;
+use rune::{Drag, Phase, Tx};
 
 use crate::backend::SftpStatus;
 use crate::state::*;
@@ -303,5 +311,271 @@ impl AppState {
         let return_key = self.focus_return_key();
         self.open_import_export(IeTab::Import, return_key);
         self.live_import_file_chosen(path);
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// In-app Files row drags (Local → Remote uploads, Remote → Local downloads)
+// ---------------------------------------------------------------------------------------------
+
+/// Pointer travel (window points) past which a press on a Files row becomes an in-app drag.
+/// Matches Rune's mouse click slop (`CLICK_SLOP = 4 pt` per axis): beyond it the release no
+/// longer fires the row's `on_press`, so a drag never also selects/opens as a click.
+pub const ROW_DRAG_SLOP: f32 = 4.0;
+/// Touch drag slop (matches Rune's `TOUCH_SLOP`).
+pub const ROW_DRAG_TOUCH_SLOP: f32 = 8.0;
+
+/// A Files row being dragged with a held pointer (press + move).
+#[derive(Clone, Debug, PartialEq)]
+pub struct RowDrag {
+    /// Pane the row was pressed in.
+    pub source: Side,
+    /// Entry name (file or folder).
+    pub name: String,
+    /// Folders are not transferred: dropping one only shows the folder message.
+    pub is_dir: bool,
+    /// Current pointer position in window points (chip + opposite-pane target test).
+    pub pointer: (f32, f32),
+}
+
+impl RowDrag {
+    /// The opposite pane is the only pane a row may be dropped on.
+    #[must_use]
+    pub fn target_side(&self) -> Side {
+        match self.source {
+            Side::Local => Side::Remote,
+            Side::Remote => Side::Local,
+        }
+    }
+}
+
+/// State facts that gate in-app row drags.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct RowDragEnv {
+    pub live: bool,
+    pub mode: AppMode,
+    pub overlay: Overlay,
+    pub sftp_connected: bool,
+    /// The Files panel is on screen (full-window, dock or narrow-window fallback).
+    pub view_is_sftp: bool,
+    /// New folder / Rename inline bar is open (row drags disabled while editing names).
+    pub inline_open: bool,
+}
+
+/// `true` when rows may start (or continue) an in-app drag.
+#[must_use]
+pub fn row_drag_gate(env: RowDragEnv) -> bool {
+    env.live
+        && env.mode == AppMode::Unlocked
+        && env.overlay == Overlay::None
+        && env.sftp_connected
+        && env.view_is_sftp
+        && !env.inline_open
+}
+
+/// `true` once pointer travel `(dx, dy)` from the press exceeds Rune's click slop, so the
+/// gesture is a drag and the press will not also click the row.
+#[must_use]
+pub fn row_drag_past_slop(dx: f32, dy: f32, touch: bool) -> bool {
+    if touch {
+        dx.hypot(dy) > ROW_DRAG_TOUCH_SLOP
+    } else {
+        dx.abs() > ROW_DRAG_SLOP || dy.abs() > ROW_DRAG_SLOP
+    }
+}
+
+/// `true` when `(x, y)` lies inside `rect = [x, y, w, h]` (window points).
+#[must_use]
+pub fn rect_contains(rect: [f32; 4], x: f32, y: f32) -> bool {
+    rect[2] > 0.0
+        && rect[3] > 0.0
+        && x >= rect[0]
+        && y >= rect[1]
+        && x < rect[0] + rect[2]
+        && y < rect[1] + rect[3]
+}
+
+/// The opposite pane when `pointer` is over it; `None` over the source pane or outside both.
+#[must_use]
+pub fn row_drag_target(
+    source: Side,
+    pointer: (f32, f32),
+    local_rect: Option<[f32; 4]>,
+    remote_rect: Option<[f32; 4]>,
+) -> Option<Side> {
+    let (opposite, rect) = match source {
+        Side::Local => (Side::Remote, remote_rect),
+        Side::Remote => (Side::Local, local_rect),
+    };
+    let rect = rect?;
+    rect_contains(rect, pointer.0, pointer.1).then_some(opposite)
+}
+
+/// What releasing a dragged row over its target pane does.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RowDrop {
+    /// Local row released over the Remote pane: upload the local file to the remote cwd.
+    Upload { name: String, is_dir: bool },
+    /// Remote row released over the Local pane: download the remote file to the local folder.
+    Download { name: String, is_dir: bool },
+}
+
+/// Classifies a released row drag. `None` = same-pane, outside both panes, gated (locked,
+/// overlay, not connected, inline edit, not the Files view) or cancelled — a no-op.
+#[must_use]
+pub fn classify_row_drag_release(
+    env: RowDragEnv,
+    source: Side,
+    name: &str,
+    is_dir: bool,
+    pointer: (f32, f32),
+    local_rect: Option<[f32; 4]>,
+    remote_rect: Option<[f32; 4]>,
+) -> Option<RowDrop> {
+    if !row_drag_gate(env) {
+        return None;
+    }
+    let target = row_drag_target(source, pointer, local_rect, remote_rect)?;
+    match (source, target) {
+        (Side::Local, Side::Remote) => Some(RowDrop::Upload {
+            name: name.to_owned(),
+            is_dir,
+        }),
+        (Side::Remote, Side::Local) => Some(RowDrop::Download {
+            name: name.to_owned(),
+            is_dir,
+        }),
+        _ => None,
+    }
+}
+
+impl AppState {
+    /// Gate facts for in-app row drags.
+    #[must_use]
+    pub fn row_drag_env(&self) -> RowDragEnv {
+        RowDragEnv {
+            live: self.is_live(),
+            mode: self.mode,
+            overlay: self.overlay,
+            sftp_connected: self.is_live() && self.live_sftp_status() == SftpStatus::Connected,
+            view_is_sftp: self.files_panel_open(),
+            inline_open: self.sftp.folder_open || self.sftp.rename_open,
+        }
+    }
+
+    /// Rune `on_drag` handler for a Files row (Down → Move → Up). The drag starts on the first
+    /// Move past Rune's click slop (selecting the row, single-selection model), follows the
+    /// pointer, and on Up either uploads (Local → Remote), downloads (Remote → Local) or clears
+    /// with no effect (same pane, outside both panes, cancelled, gated).
+    pub fn live_row_drag(&mut self, side: Side, name: &str, is_dir: bool, d: &Drag) {
+        let [px, py] = d.window_point();
+        match d.phase {
+            Phase::Down => {}
+            Phase::Move => {
+                if !row_drag_gate(self.row_drag_env()) {
+                    self.live_cancel_row_drag();
+                    return;
+                }
+                let same = self
+                    .live_ui
+                    .row_drag
+                    .as_ref()
+                    .is_some_and(|drag| drag.source == side && drag.name == name);
+                if same {
+                    if let Some(drag) = self.live_ui.row_drag.as_mut() {
+                        drag.pointer = (px, py);
+                    }
+                    return;
+                }
+                if self.live_ui.row_drag.is_some() || !row_drag_past_slop(d.dx, d.dy, d.touch()) {
+                    return;
+                }
+                match side {
+                    Side::Local => self.sftp.local_sel = Some(name.to_owned()),
+                    Side::Remote => self.sftp.remote_sel = Some(name.to_owned()),
+                }
+                self.live_ui.row_drag = Some(RowDrag {
+                    source: side,
+                    name: name.to_owned(),
+                    is_dir,
+                    pointer: (px, py),
+                });
+            }
+            Phase::Up => {
+                let drag = self.live_ui.row_drag.take();
+                if d.cancelled() {
+                    return;
+                }
+                let Some(drag) = drag else {
+                    return;
+                };
+                if drag.source != side || drag.name != name {
+                    return;
+                }
+                let rects = self.live_ui.sftp_rects;
+                let env = self.row_drag_env();
+                let Some(drop) = classify_row_drag_release(
+                    env,
+                    drag.source,
+                    &drag.name,
+                    drag.is_dir,
+                    (px, py),
+                    rects[0],
+                    rects[1],
+                ) else {
+                    return;
+                };
+                match drop {
+                    RowDrop::Upload { name, is_dir } => {
+                        self.live_row_drop_upload(&name, is_dir);
+                    }
+                    RowDrop::Download { name, is_dir } => {
+                        self.live_row_drop_download(&name, is_dir);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Clears any in-app row drag (release, cancel, lock, view/tab change, disconnect).
+    pub fn live_cancel_row_drag(&mut self) {
+        self.live_ui.row_drag = None;
+    }
+
+    /// Stores the laid-out window rect of pane `side` (0 = Local, 1 = Remote) for row-drag
+    /// target tests. Only a real change (window resize, sidebar, split) is stored.
+    pub fn live_set_sftp_rect(&mut self, side: usize, rect: [f32; 4]) {
+        if side < self.live_ui.sftp_rects.len()
+            && rect.iter().all(|value| value.is_finite())
+            && self.live_ui.sftp_rects[side] != Some(rect)
+        {
+            self.live_ui.sftp_rects[side] = Some(rect);
+        }
+    }
+
+    fn live_row_drop_upload(&mut self, name: &str, is_dir: bool) {
+        if is_dir {
+            self.push_toast(ToastKind::Info, FOLDER_DROP_TOAST);
+            return;
+        }
+        if !row_drag_gate(self.row_drag_env()) {
+            return;
+        }
+        let full = self.local_full_path_in(&self.sftp.local_path, name);
+        if !std::fs::metadata(&full).is_ok_and(|meta| meta.is_file()) {
+            return;
+        }
+        self.live_sftp_upload_paths(vec![full]);
+    }
+
+    fn live_row_drop_download(&mut self, name: &str, is_dir: bool) {
+        if is_dir {
+            self.push_toast(ToastKind::Info, FOLDER_DROP_TOAST);
+            return;
+        }
+        if !row_drag_gate(self.row_drag_env()) {
+            return;
+        }
+        self.live_sftp_download_names(&[name.to_owned()]);
     }
 }

@@ -1,8 +1,10 @@
 //! Workspace shell: sidebar, tab strip, terminal area (single + split), SFTP host, status bar
 //! and the toast stack. The terminal itself is rendered by `ui::terminal_view`.
 
+use std::hash::{Hash, Hasher};
+
 use rune::tok::motion;
-use rune::{Align, Color, Cursor, El, ScrollSpec, Tx, col, el, row, text};
+use rune::{Align, Color, Cursor, El, ScrollSpec, Tx, col, el, memo, row, text};
 
 use crate::icons::{Icon, brand_azure, brand_azure_bright, brand_mark, brand_navy, icon};
 use crate::live_dnd::{self, DropHover};
@@ -10,7 +12,7 @@ use crate::live_updater::{
     UpdatePhase, restart_blocked_reason, restart_confirm_message, strip_visible,
 };
 use crate::model::host_target;
-use crate::state::{AppMode, AppState, MainView, Overlay, SidebarFilter, ToastKind};
+use crate::state::{AppMode, AppState, Overlay, SidebarFilter, ToastKind};
 use crate::terminal::{ConnStatus, Tab};
 use crate::theme::{Palette, metrics::*, ts};
 use crate::ui::terminal_view::terminal_surface;
@@ -24,10 +26,33 @@ use rustyterm_core::Host;
 // Workspace root
 // ---------------------------------------------------------------------------------------------
 
-pub fn workspace_view(s: &AppState, t: &Palette) -> El {
-    let main_content = match s.view {
-        MainView::Sftp => crate::ui::sftp::sftp_view(s, t),
-        MainView::Terminal => terminal_area(s, t),
+pub fn workspace_view(s: &AppState, t: &Palette, width: f32) -> El {
+    let files_side_by_side = s.files_dock_side_by_side(width);
+    let main_content = if files_side_by_side {
+        // Terminal region (single pane or terminal split) beside the docked Files panel.
+        let dock_w = (width * 0.42).clamp(480.0, 600.0).round();
+        row()
+            .key("workspace-split")
+            .w_full()
+            .grow(1.0)
+            .min_h(0.0)
+            .items_stretch()
+            .child(
+                col()
+                    .key("terminal-region")
+                    .grow(1.0)
+                    .min_w(0.0)
+                    .h_full()
+                    .min_h(0.0)
+                    .child(terminal_area(s, t)),
+            )
+            .child(el().w(1.0).h_full().fill(t.hairline))
+            .child(crate::ui::sftp::files_dock_view(s, t, dock_w))
+    } else if s.files_panel_open() {
+        // The full-window Files view, or the dock's full-window fallback on narrow workspaces.
+        crate::ui::sftp::sftp_view(s, t)
+    } else {
+        terminal_area(s, t)
     };
     let main = col()
         .key("main")
@@ -354,19 +379,7 @@ fn host_row(s: &AppState, t: &Palette, host: &Host) -> El {
         .and_then(|tb| tb.profile.host_id)
         == Some(id);
     let target = host_target(&host.hostname, host.port, &host.username);
-
-    let row_key = format!("host-row-{label}");
-    let row_key_handler = row_key.clone();
-    let fav_key = format!("fav-{label}");
-    let fav_label = if host.favorite {
-        format!("Remove {label} from favorites")
-    } else {
-        format!("Add {label} to favorites")
-    };
-    let edit_key = format!("edit-{label}");
-    let edit_label = format!("Edit {label}");
-    let edit_key_handler = edit_key.clone();
-
+    let favorite = host.favorite;
     let status_word = if connected {
         "Connected"
     } else if connecting {
@@ -374,96 +387,121 @@ fn host_row(s: &AppState, t: &Palette, host: &Host) -> El {
     } else {
         "Offline"
     };
-    let dot_el = if connected {
-        dot(t.success, 8.0)
-    } else if connecting {
-        dot(t.accent, 8.0)
-    } else {
-        el().size(8.0, 8.0).radius(4.0).border(1.5, t.faint)
+    // Everything the row paints or captures is hashed here: identity/label/target, connection
+    // state, focus highlight, favorite star and the resolved theme. The memo id is the row's own
+    // element key, so keys, focus and accessibility paths are unchanged.
+    let version = {
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        id.hash(&mut h);
+        label.hash(&mut h);
+        target.hash(&mut h);
+        status_word.hash(&mut h);
+        (open, connected, connecting, focused_here, favorite, t.dark).hash(&mut h);
+        h.finish()
     };
-
-    let star = icon_btn_sz(
-        t,
-        &fav_key,
-        if host.favorite {
-            Icon::StarFill
+    let row_key = format!("host-row-{label}");
+    let palette = *t;
+    memo(row_key, version, move || {
+        let t = &palette;
+        let row_key_handler = format!("host-row-{label}");
+        let fav_key = format!("fav-{label}");
+        let fav_label = if favorite {
+            format!("Remove {label} from favorites")
         } else {
-            Icon::Star
-        },
-        &fav_label,
-        if host.favorite {
-            IconBtnKind::Accent
+            format!("Add {label} to favorites")
+        };
+        let edit_key = format!("edit-{label}");
+        let edit_label = format!("Edit {label}");
+        let edit_key_handler = edit_key.clone();
+
+        let dot_el = if connected {
+            dot(t.success, 8.0)
+        } else if connecting {
+            dot(t.accent, 8.0)
         } else {
-            IconBtnKind::Ghost
-        },
-        26.0,
-        15.0,
-    )
-    .on_press(move |s: &mut AppState| s.toggle_sidebar_favorite(id));
+            el().size(8.0, 8.0).radius(4.0).border(1.5, t.faint)
+        };
 
-    let edit = icon_btn_sz(
-        t,
-        &edit_key,
-        Icon::Pencil,
-        &edit_label,
-        IconBtnKind::Ghost,
-        26.0,
-        13.0,
-    )
-    .on_press(move |s: &mut AppState| s.open_host_editor(Some(id), &edit_key_handler));
-
-    let fill = if focused_here {
-        t.accent_soft
-    } else if open {
-        t.raised
-    } else {
-        Color::TRANSPARENT
-    };
-    let hover = if focused_here {
-        t.accent.alpha(0.19)
-    } else {
-        t.hover
-    };
-
-    row()
-        .key(row_key)
-        .role("button")
-        .label(format!("{label}, {target}, {status_word}"))
-        .focusable(true)
-        .press_on_return()
-        .cursor(Cursor::Pointer)
-        .w_full()
-        .h(ROW_H)
-        .items_center()
-        .gap(8.0)
-        .pl(6.0)
-        .pr(4.0)
-        .radius(R_MD)
-        .fill(fill)
-        .hover_fill(hover)
-        .press_fill(t.press)
-        .border(
-            1.0,
-            if focused_here {
-                t.accent_line
+        let star = icon_btn_sz(
+            t,
+            &fav_key,
+            if favorite { Icon::StarFill } else { Icon::Star },
+            &fav_label,
+            if favorite {
+                IconBtnKind::Accent
             } else {
-                Color::TRANSPARENT
+                IconBtnKind::Ghost
             },
+            26.0,
+            15.0,
         )
-        .focus_ring(2.0, 1.0, t.focus)
-        .motion(motion::SNAPPY)
-        .on_press(move |s: &mut AppState, tx: &mut Tx| s.open_host_click(id, &row_key_handler, tx))
-        .child(el().size(12.0, 12.0).center().child(dot_el))
-        .child(
-            col()
-                .grow(1.0)
-                .min_w(0.0)
-                .gap(1.0)
-                .child(text(label).font(ts::BODY_MEDIUM).color(t.text).truncate())
-                .child(text(target).font(ts::MONO_MICRO).color(t.muted).truncate()),
+        .on_press(move |s: &mut AppState| s.toggle_sidebar_favorite(id));
+
+        let edit = icon_btn_sz(
+            t,
+            &edit_key,
+            Icon::Pencil,
+            &edit_label,
+            IconBtnKind::Ghost,
+            26.0,
+            13.0,
         )
-        .child(star)
-        .child(edit)
+        .on_press(move |s: &mut AppState| s.open_host_editor(Some(id), &edit_key_handler));
+
+        let fill = if focused_here {
+            t.accent_soft
+        } else if open {
+            t.raised
+        } else {
+            Color::TRANSPARENT
+        };
+        let hover = if focused_here {
+            t.accent.alpha(0.19)
+        } else {
+            t.hover
+        };
+
+        row()
+            .role("button")
+            .label(format!("{label}, {target}, {status_word}"))
+            .focusable(true)
+            .press_on_return()
+            .cursor(Cursor::Pointer)
+            .w_full()
+            .h(ROW_H)
+            .items_center()
+            .gap(8.0)
+            .pl(6.0)
+            .pr(4.0)
+            .radius(R_MD)
+            .fill(fill)
+            .hover_fill(hover)
+            .press_fill(t.press)
+            .border(
+                1.0,
+                if focused_here {
+                    t.accent_line
+                } else {
+                    Color::TRANSPARENT
+                },
+            )
+            .focus_ring(2.0, 1.0, t.focus)
+            .motion(motion::SNAPPY)
+            .on_press(move |s: &mut AppState, tx: &mut Tx| {
+                s.open_host_click(id, &row_key_handler, tx)
+            })
+            .child(el().size(12.0, 12.0).center().child(dot_el))
+            .child(
+                col()
+                    .grow(1.0)
+                    .min_w(0.0)
+                    .gap(1.0)
+                    .child(text(label).font(ts::BODY_MEDIUM).color(t.text).truncate())
+                    .child(text(target).font(ts::MONO_MICRO).color(t.muted).truncate()),
+            )
+            .child(star)
+            .child(edit)
+    })
 }
 
 fn sidebar_tools(s: &AppState, t: &Palette) -> El {
@@ -588,18 +626,20 @@ fn tab_strip(s: &AppState, t: &Palette) -> El {
     });
 
     let has_tabs = !s.tabs.is_empty();
-    let files = match (s.view, has_tabs) {
-        (MainView::Sftp, _) => btn_sm_icon(t, "open-sftp", "Files", Icon::Folder, BtnKind::Active)
-            .on_press(|s: &mut AppState| s.leave_sftp()),
-        (MainView::Terminal, true) => {
-            btn_sm_icon(t, "open-sftp", "Files", Icon::Folder, BtnKind::Subtle)
-                .on_press(|s: &mut AppState| s.open_sftp_view())
-        }
-        (MainView::Terminal, false) => {
-            btn_sm_off_icon(t, "open-sftp", "Files", Icon::Folder, BtnKind::Subtle)
-        }
+    // Files toggles the Files panel (dock on wide workspaces, full-window on narrow ones).
+    let files = if s.files_panel_open() {
+        btn_sm_icon(t, "open-sftp", "Files", Icon::Folder, BtnKind::Active)
+            .on_press(|s: &mut AppState, tx: &mut Tx| s.toggle_files_panel(tx))
+    } else if has_tabs {
+        btn_sm_icon(t, "open-sftp", "Files", Icon::Folder, BtnKind::Subtle)
+            .on_press(|s: &mut AppState, tx: &mut Tx| s.toggle_files_panel(tx))
+    } else {
+        btn_sm_off_icon(t, "open-sftp", "Files", Icon::Folder, BtnKind::Subtle)
     };
-    let split = if s.split_tab.is_some() {
+    // Split opens the Split menu ("Split terminal" / "Dock Files"); it reads as active while
+    // either split is on.
+    let split_active = s.split_tab.is_some() || s.files_dock;
+    let split = if split_active {
         btn_sm_icon(
             t,
             "toggle-split",
@@ -624,7 +664,16 @@ fn tab_strip(s: &AppState, t: &Palette) -> El {
             BtnKind::Subtle,
         )
     };
-    let split = split.on_press(|s: &mut AppState, tx: &mut Tx| s.toggle_split(tx));
+    let split = if has_tabs {
+        let split = split.on_press(|s: &mut AppState| s.open_split_menu("toggle-split"));
+        if s.overlay == Overlay::SplitMenu {
+            split.expanded(true).has_popup(rune::HasPopup::Menu)
+        } else {
+            split
+        }
+    } else {
+        split
+    };
 
     row()
         .key("tab-strip")
@@ -664,74 +713,90 @@ fn tab_chip(s: &AppState, t: &Palette, tab: &Tab) -> El {
     let id = tab.id;
     let is_primary = s.active_tab == Some(id);
     let is_split = s.split_tab == Some(id);
-    let active = (is_primary && !is_split && (s.split_tab.is_none() || s.focus_pane == 0))
-        || (is_split && s.split_tab.is_some() && s.focus_pane == 1);
+    let split_open = s.split_tab.is_some();
+    let active = (is_primary && !is_split && (!split_open || s.focus_pane == 0))
+        || (is_split && split_open && s.focus_pane == 1);
     let label = tab.profile.label.clone();
-    let (status_color, status_word) = match tab.status {
-        ConnStatus::Connected => (t.success, "connected"),
-        ConnStatus::Connecting => (t.accent, "connecting"),
-        ConnStatus::WaitingHostKey => (t.accent, "checking host key"),
-        ConnStatus::Disconnected => (t.muted, "disconnected"),
-        ConnStatus::Failed => (t.danger, "connection failed"),
+    let status = tab.status;
+    let status_word = match status {
+        ConnStatus::Connected => "connected",
+        ConnStatus::Connecting => "connecting",
+        ConnStatus::WaitingHostKey => "checking host key",
+        ConnStatus::Disconnected => "disconnected",
+        ConnStatus::Failed => "connection failed",
     };
+    // The chip's pixels and handlers depend on the tab identity/label/status, whether it is
+    // active or the split secondary, whether a split is open, and the resolved theme.
+    let version = {
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        id.hash(&mut h);
+        label.hash(&mut h);
+        status_word.hash(&mut h);
+        (active, is_split, split_open, t.dark).hash(&mut h);
+        h.finish()
+    };
+    let palette = *t;
+    memo(format!("tab-wrap-{id}"), version, move || {
+        let t = &palette;
+        let (status_color, _) = match status {
+            ConnStatus::Connected => (t.success, "connected"),
+            ConnStatus::Connecting => (t.accent, "connecting"),
+            ConnStatus::WaitingHostKey => (t.accent, "checking host key"),
+            ConnStatus::Disconnected => (t.muted, "disconnected"),
+            ConnStatus::Failed => (t.danger, "connection failed"),
+        };
+        let meta = format!("switch to {label} ({status_word})");
+        let press = row()
+            .key(format!("tab-{id}"))
+            .role("tab")
+            .label(meta)
+            .a11y_selected(active)
+            .focusable(true)
+            .press_on_return()
+            .cursor(Cursor::Pointer)
+            .h(26.0)
+            .items_center()
+            .gap(7.0)
+            .pl(9.0)
+            .pr(if is_split && split_open { 6.0 } else { 8.0 })
+            .radius(R_XS)
+            .focus_ring(2.0, 1.0, t.focus)
+            .on_press(move |s: &mut AppState, tx: &mut Tx| s.click_tab(id, tx))
+            .child(dot(status_color, 7.0))
+            .child(
+                text(label.clone())
+                    .font(if active { ts::BODY_MEDIUM } else { ts::BODY })
+                    .color(if active { t.text } else { t.muted })
+                    .truncate()
+                    .max_w(150.0),
+            )
+            .children(
+                (is_split && split_open).then(|| icon(Icon::PanelRight, t.accent_text, 12.0)),
+            );
 
-    let meta = format!("switch to {label} ({status_word})");
-    let press = row()
-        .key(format!("tab-{id}"))
-        .role("tab")
-        .label(meta)
-        .a11y_selected(active)
-        .focusable(true)
-        .press_on_return()
-        .cursor(Cursor::Pointer)
-        .h(26.0)
-        .items_center()
-        .gap(7.0)
-        .pl(9.0)
-        .pr(if is_split && s.split_tab.is_some() {
-            6.0
-        } else {
-            8.0
-        })
-        .radius(R_XS)
-        .focus_ring(2.0, 1.0, t.focus)
-        .on_press(move |s: &mut AppState, tx: &mut Tx| s.click_tab(id, tx))
-        .child(dot(status_color, 7.0))
-        .child(
-            text(label.clone())
-                .font(if active { ts::BODY_MEDIUM } else { ts::BODY })
-                .color(if active { t.text } else { t.muted })
-                .truncate()
-                .max_w(150.0),
+        let close = icon_btn_sz(
+            t,
+            &format!("tab-close-{id}"),
+            Icon::X,
+            &format!("Close {label}"),
+            IconBtnKind::Ghost,
+            24.0,
+            12.0,
         )
-        .children(
-            (is_split && s.split_tab.is_some())
-                .then(|| icon(Icon::PanelRight, t.accent_text, 12.0)),
-        );
+        .on_press(move |s: &mut AppState, tx: &mut Tx| s.close_tab(id, tx));
 
-    let close = icon_btn_sz(
-        t,
-        &format!("tab-close-{id}"),
-        Icon::X,
-        &format!("Close {label}"),
-        IconBtnKind::Ghost,
-        24.0,
-        12.0,
-    )
-    .on_press(move |s: &mut AppState, tx: &mut Tx| s.close_tab(id, tx));
-
-    row()
-        .key(format!("tab-wrap-{id}"))
-        .w_fit()
-        .h(34.0)
-        .items_center()
-        .radius(R_SM)
-        .fill(if active { t.panel } else { Color::TRANSPARENT })
-        .hover_fill(if active { t.panel } else { t.hover })
-        .border_sides([0.0, 0.0, if active { 2.0 } else { 0.0 }, 0.0], t.accent)
-        .motion(motion::SNAPPY)
-        .child(press)
-        .child(close)
+        row()
+            .w_fit()
+            .h(34.0)
+            .items_center()
+            .radius(R_SM)
+            .fill(if active { t.panel } else { Color::TRANSPARENT })
+            .hover_fill(if active { t.panel } else { t.hover })
+            .border_sides([0.0, 0.0, if active { 2.0 } else { 0.0 }, 0.0], t.accent)
+            .motion(motion::SNAPPY)
+            .child(press)
+            .child(close)
+    })
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1350,6 +1415,264 @@ pub fn update_restart_layer(s: &AppState, t: &Palette) -> Option<El> {
         LayerAlign::Center,
         dialog,
     ))
+}
+
+/// Floating chip that follows the pointer while a Files row is dragged in-app (Local → Remote
+/// uploads, Remote → Local downloads). Shows the dragged entry name; plain visual only.
+pub fn row_drag_chip(s: &AppState, t: &Palette) -> Option<El> {
+    if s.mode != AppMode::Unlocked || s.overlay != Overlay::None {
+        return None;
+    }
+    let drag = s.live_ui.row_drag.as_ref()?;
+    let x = drag.pointer.0 + 14.0;
+    let y = drag.pointer.1 + 16.0;
+    Some(
+        row()
+            .key("sftp-row-drag-chip")
+            .pin(Some(x), Some(y), None, None)
+            .h(26.0)
+            .px(9.0)
+            .items_center()
+            .gap(6.0)
+            .radius(13.0)
+            .fill(t.panel)
+            .border(1.0, t.accent_line)
+            .shadow(8.0, 24.0, t.shadow_soft)
+            .a11y_hidden()
+            .child(icon(
+                if drag.is_dir {
+                    Icon::Folder
+                } else {
+                    Icon::File
+                },
+                t.accent_text,
+                13.0,
+            ))
+            .child(
+                text(drag.name.clone())
+                    .font(ts::SMALL_MEDIUM)
+                    .color(t.text)
+                    .max_w(220.0)
+                    .truncate(),
+            ),
+    )
+}
+
+// ---------------------------------------------------------------------------------------------
+// Split menu ("Split terminal" / "Dock Files")
+// ---------------------------------------------------------------------------------------------
+
+/// One option in the Split menu: a two-line menuitemcheckbox with an icon tile, a check mark
+/// when on, and helper copy explaining what the option does or why it is unavailable.
+struct SplitItem<'a> {
+    key: &'a str,
+    title: &'a str,
+    helper: String,
+    icon: Icon,
+    checked: bool,
+    enabled: bool,
+}
+
+fn split_menu_item(t: &Palette, item: SplitItem<'_>) -> El {
+    let check_key = format!("{}-check", item.key);
+    let help_key = format!("{}-help", item.key);
+    let mut entry = row()
+        .key(item.key)
+        .role("menuitemcheckbox")
+        .label(item.title)
+        .help(item.helper.clone())
+        .checked(item.checked)
+        .w_full()
+        .items_start()
+        .gap(9.0)
+        .px(8.0)
+        .py(7.0)
+        .radius(R_SM)
+        .fill(if item.checked {
+            t.accent_soft
+        } else {
+            Color::TRANSPARENT
+        })
+        .border(
+            1.0,
+            if item.checked {
+                t.accent_line
+            } else {
+                Color::TRANSPARENT
+            },
+        )
+        .child(
+            el().size(28.0, 28.0)
+                .radius(R_SM)
+                .fill(if item.checked {
+                    t.accent.alpha(0.2)
+                } else {
+                    t.raised
+                })
+                .border(
+                    1.0,
+                    if item.checked {
+                        t.accent_line
+                    } else {
+                        t.hairline_soft
+                    },
+                )
+                .center()
+                .a11y_hidden()
+                .child(icon(
+                    item.icon,
+                    if item.enabled || item.checked {
+                        t.accent_text
+                    } else {
+                        t.muted
+                    },
+                    15.0,
+                )),
+        )
+        .child(
+            col()
+                .grow(1.0)
+                .min_w(0.0)
+                .gap(1.0)
+                .a11y_hidden()
+                .child(
+                    text(item.title.to_owned())
+                        .font(ts::SMALL_MEDIUM)
+                        .color(if item.enabled { t.text } else { t.muted }),
+                )
+                .child(
+                    text(item.helper.clone())
+                        .key(help_key)
+                        .font(ts::SMALL)
+                        .color(if item.enabled { t.muted } else { t.faint })
+                        .wrap(),
+                ),
+        )
+        .child(
+            el().size(16.0, 18.0).center().a11y_hidden().children(
+                item.checked
+                    .then(|| icon(Icon::Check, t.accent_text, 14.0).key(check_key)),
+            ),
+        );
+    if item.enabled {
+        entry = entry
+            .focusable(true)
+            .press_on_return()
+            .cursor(Cursor::Pointer)
+            .hover_fill(if item.checked {
+                t.accent.alpha(0.22)
+            } else {
+                t.hover
+            })
+            .press_fill(t.press)
+            .focus_ring(2.0, 1.0, t.focus)
+            .motion(motion::SNAPPY);
+    } else {
+        entry = entry.disabled(true);
+    }
+    entry
+}
+
+/// The Split menu, anchored under the tab-strip "Split" button: "Split terminal" (two panes
+/// side by side, enabled once another tab is open or to stop an active split) and "Dock Files"
+/// (the Files panel beside the terminal, or hidden again). Escape or a press outside closes it
+/// and returns focus to the Split button; every outcome is reachable from the menu without a
+/// dead-end toast.
+pub fn split_menu_overlay(s: &AppState, t: &Palette, width: f32) -> El {
+    let split_on = s.split_tab.is_some();
+    let split_enabled = s.terminal_split_available();
+    let split_helper = if split_on {
+        "On — two terminal panes side by side. Choose to stop.".to_owned()
+    } else if split_enabled {
+        "Side by side with another open tab.".to_owned()
+    } else {
+        "Open another host or tab first.".to_owned()
+    };
+
+    let files_on = s.files_panel_open();
+    let files_enabled = files_on || s.active_tab.is_some();
+    let files_helper = if files_on && s.files_dock && !s.files_dock_side_by_side(width) {
+        "On — full window while the window is narrow. Choose to hide.".to_owned()
+    } else if files_on && s.files_dock {
+        "On — docked beside the terminal. Choose to hide.".to_owned()
+    } else if files_on {
+        "On — Files is open. Choose to hide.".to_owned()
+    } else if files_enabled {
+        "SFTP files beside the active terminal.".to_owned()
+    } else {
+        "Connect to a host first.".to_owned()
+    };
+
+    let mut split_item = split_menu_item(
+        t,
+        SplitItem {
+            key: "split-terminal",
+            title: "Split terminal",
+            helper: split_helper,
+            icon: Icon::PanelRight,
+            checked: split_on,
+            enabled: split_enabled,
+        },
+    );
+    if split_enabled {
+        split_item = split_item.on_press(|s: &mut AppState, tx: &mut Tx| s.split_menu_terminal(tx));
+    }
+    let mut files_item = split_menu_item(
+        t,
+        SplitItem {
+            key: "dock-files",
+            title: "Dock Files",
+            helper: files_helper,
+            icon: Icon::Folder,
+            checked: files_on,
+            enabled: files_enabled,
+        },
+    );
+    if files_enabled {
+        files_item = files_item.on_press(|s: &mut AppState, tx: &mut Tx| s.split_menu_files(tx));
+    }
+
+    let footer = row()
+        .w_full()
+        .items_center()
+        .gap(7.0)
+        .px(8.0)
+        .pt(4.0)
+        .pb(2.0)
+        .a11y_hidden()
+        .child(kbd(t, "Ctrl Shift S"))
+        .child(
+            text("toggles the Files dock")
+                .font(ts::SMALL)
+                .color(t.muted),
+        );
+
+    col()
+        .key("split-menu")
+        .role("menu")
+        .label("Split options")
+        .focusable(true)
+        .w(324.0)
+        .padding(6.0)
+        .gap(2.0)
+        .radius(R_LG)
+        .fill(t.panel)
+        .border(1.0, t.overlay_border)
+        .shadow(20.0, 48.0, t.shadow)
+        .shadow(2.0, 8.0, t.shadow_soft)
+        .anchored("toggle-split", rune::Side::Bottom, Align::End, 6.0)
+        .modal_tx(true, AppState::close_overlay)
+        .on_escape(AppState::close_overlay)
+        .focus_return("toggle-split")
+        .on_mount(|s: &mut AppState, tx: &mut Tx| {
+            if s.overlay == Overlay::SplitMenu {
+                tx.focus("split-menu", false);
+            }
+        })
+        .child(split_item)
+        .child(files_item)
+        .child(el().w_full().h(1.0).fill(t.hairline_soft))
+        .child(footer)
 }
 
 // ---------------------------------------------------------------------------------------------

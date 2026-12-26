@@ -207,6 +207,8 @@ Where to add work:
 
 The release profile in the root `Cargo.toml` uses thin LTO, 16 codegen units, symbol stripping and `panic = "abort"` — release builds take noticeably longer than debug builds. `dist/` is git-ignored; never commit packaged artifacts.
 
+**Dev/test profile:** the root `Cargo.toml` sets `[profile.dev.package."*"] opt-level = 2`, so dependencies (Rune, wgpu, text shaping) are optimized in debug/test builds while the `rustyterm` crate itself stays unoptimized for fast incremental rebuilds (~9 s). A clean build after changing dependencies or Rune features therefore takes several minutes (~10 min on the reference machine); afterwards `cargo test -p rustyterm` runs in a few seconds and the debug UI behaves much closer to release. `apps/desktop/Cargo.toml` enables only the Rune features the app uses (no media, layer effects, embedded fonts or CPU-first boot); see `apps/desktop/INTEGRATION.md` §12. Rune's headless dev-tooling flags (`--scene`, `--snap`, `--tree`, `--script`) still come from the `devtools` feature in debug builds only. For the smoothest interactive experience (and lowest memory), use a release build (`cargo build --release -p rustyterm` or the packaged installer).
+
 All package scripts accept a version (without the leading `v`, build metadata is stripped; default `0.2.0` from `Cargo.toml`) and a `--skip-build` / `-SkipBuild` flag to reuse an existing `target/release/rustyterm`. Builds use `cargo build --release --locked -p rustyterm`.
 
 ### Windows x64 (`scripts/package-windows.ps1`)

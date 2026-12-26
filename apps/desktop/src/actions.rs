@@ -1719,30 +1719,85 @@ impl AppState {
         self.push_toast(ToastKind::Success, msg);
     }
 
-    /// Open the Files (SFTP) view. Demo mode shows the in-memory sample trees; live mode opens
-    /// the real SFTP panel for the focused tab's host and connects lazily.
-    pub fn open_sftp_view(&mut self) {
+    /// Files toolbar button / Ctrl+Shift+S / "Dock Files" menu item: open or close the Files
+    /// panel. Wide workspaces dock it beside the terminal; narrow ones show it full-window.
+    pub fn toggle_files_panel(&mut self, tx: &mut Tx) {
+        if self.files_panel_open() {
+            self.close_files_panel_and_focus(tx);
+        } else {
+            self.open_files_dock();
+        }
+    }
+
+    /// Open the Files panel beside the terminal (rendered full-window on narrow workspaces).
+    /// Live mode attaches SFTP to the active tab's host and connects lazily; demo mode shows the
+    /// in-memory sample trees. Without an open host tab it explains itself with a toast.
+    pub fn open_files_dock(&mut self) {
+        if self.active_tab.is_none() {
+            self.push_toast(ToastKind::Info, "Open a host session before browsing files");
+            return;
+        }
         if self.is_live() {
             let host = self
-                .focused_tab()
+                .active_tab
                 .and_then(|id| self.tab(id))
-                .and_then(|tab| tab.profile.host_id)
-                .or_else(|| self.tabs.iter().find_map(|tab| tab.profile.host_id));
+                .and_then(|tab| tab.profile.host_id);
             match host {
-                Some(host_id) => self.enter_live_sftp(host_id),
+                Some(host_id) => self.enter_live_sftp_panel(host_id),
                 None => {
                     self.push_toast(ToastKind::Info, "Open a host session before browsing files")
                 }
             }
             return;
         }
-        self.view = MainView::Sftp;
+        self.files_dock = true;
         self.sftp_cancel_inline();
     }
 
-    /// Go back to the terminal (or show the empty session state).
-    pub fn leave_sftp(&mut self) {
+    /// Close the Files panel (dock or full-window view) and return to the terminal.
+    pub fn close_files_panel(&mut self) {
+        self.files_dock = false;
         self.view = MainView::Terminal;
         self.sftp_cancel_inline();
+        self.live_cancel_row_drag();
+    }
+
+    /// Close the Files panel and put keyboard focus back on the focused terminal.
+    pub fn close_files_panel_and_focus(&mut self, tx: &mut Tx) {
+        self.close_files_panel();
+        if let Some(id) = self.focused_tab() {
+            tx.focus(format!("term-{id}"), false);
+        }
+    }
+
+    /// Split menu → "Split terminal": close the menu and toggle the terminal split.
+    pub fn split_menu_terminal(&mut self, tx: &mut Tx) {
+        if self.overlay == Overlay::SplitMenu {
+            self.overlay = Overlay::None;
+        }
+        self.toggle_split(tx);
+    }
+
+    /// Split menu → "Dock Files": close the menu and toggle the Files panel.
+    pub fn split_menu_files(&mut self, tx: &mut Tx) {
+        if self.overlay == Overlay::SplitMenu {
+            self.overlay = Overlay::None;
+        }
+        self.toggle_files_panel(tx);
+    }
+
+    /// Open the Files panel (command palette "Browse files" and direct callers): the dock beside
+    /// the terminal, or the full-window view on narrow windows. Live mode needs an open host
+    /// tab; without one it explains itself with a toast and stays on the terminal.
+    pub fn open_sftp_view(&mut self) {
+        if self.files_panel_open() {
+            return;
+        }
+        self.open_files_dock();
+    }
+
+    /// Close the Files panel and go back to the terminal ("Back to terminal" button).
+    pub fn leave_sftp(&mut self) {
+        self.close_files_panel();
     }
 }

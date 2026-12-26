@@ -1,8 +1,12 @@
 //! SFTP panel: dual-pane local / remote browser with breadcrumbs, toolbar, inline new-folder and
 //! rename bar, and a live transfer queue fed by the demo timer (`AppState::tick`).
+//!
+//! The panel has two layouts (`FilesLayout`): the full-window view ("SFTP", Local left / Remote
+//! right) and the compact dock beside the terminal ("Files", Remote stacked above Local, two-row
+//! toolbar, transfer queue only while there are transfers).
 
 use rune::tok::motion;
-use rune::{Align, Color, Cursor, El, ScrollSpec, Tx, col, el, row, text};
+use rune::{Align, Color, Cursor, Drag, El, ScrollSpec, Tx, col, el, row, text};
 
 use crate::backend::SftpStatus;
 use crate::icons::{Icon, icon};
@@ -13,8 +17,23 @@ use crate::state::*;
 use crate::terminal::ConnStatus;
 use crate::theme::{Palette, metrics::*, ts};
 use crate::ui::{
-    Tone, badge, btn_sm, btn_sm_icon, btn_sm_off_icon, dot, icon_btn_sz, progress_bar, text_field,
+    IconBtnKind, Tone, badge, btn_sm, btn_sm_icon, btn_sm_off_icon, dot, icon_btn_sz, progress_bar,
+    text_field,
 };
+
+/// How the Files (SFTP) panel is laid out: the full-window view (dedicated Files view or the
+/// narrow-window fallback for the dock) or the dock beside the terminal.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum FilesLayout {
+    Full,
+    Dock,
+}
+
+impl FilesLayout {
+    fn is_dock(self) -> bool {
+        self == Self::Dock
+    }
+}
 
 fn side_name(side: Side) -> &'static str {
     match side {
@@ -56,80 +75,132 @@ fn file_icon_paint(kind: FileKind, t: &Palette) -> (Icon, Color) {
     }
 }
 
-pub fn sftp_view(s: &AppState, t: &Palette) -> El {
-    if s.is_live() {
-        live_sftp_view(s, t)
-    } else {
-        demo_sftp_view(s, t)
+/// Root element of the Files panel: the full-window view or the fixed-width dock column.
+fn files_root(t: &Palette, layout: FilesLayout, width: f32) -> El {
+    let base = col().fill(t.bg).min_h(0.0);
+    match layout {
+        FilesLayout::Full => base.key("sftp-view").grow(1.0).w_full(),
+        FilesLayout::Dock => base
+            .key("files-dock")
+            .w(width)
+            .min_w(width)
+            .max_w(width)
+            .h_full(),
     }
 }
 
-fn demo_sftp_view(s: &AppState, t: &Palette) -> El {
-    col()
-        .key("sftp-view")
-        .grow(1.0)
-        .min_h(0.0)
-        .w_full()
-        .fill(t.bg)
-        .child(sftp_header(s, t))
-        .child(sftp_toolbar(s, t))
-        .children(sftp_inline_bar(s, t))
-        .child(
-            row()
-                .key("sftp-panes")
-                .grow(1.0)
-                .min_h(0.0)
-                .w_full()
-                .items_stretch()
-                .child(file_pane(s, t, Side::Local))
-                .child(el().w(1.0).h_full().fill(t.hairline))
-                .child(file_pane(s, t, Side::Remote)),
-        )
-        .child(transfer_queue(s, t))
+pub fn sftp_view(s: &AppState, t: &Palette) -> El {
+    if s.is_live() {
+        live_sftp_view(s, t, FilesLayout::Full, 0.0)
+    } else {
+        demo_sftp_view(s, t, FilesLayout::Full, 0.0)
+    }
+}
+
+/// The docked Files panel beside the terminal, `width` points wide.
+pub fn files_dock_view(s: &AppState, t: &Palette, width: f32) -> El {
+    if s.is_live() {
+        live_sftp_view(s, t, FilesLayout::Dock, width)
+    } else {
+        demo_sftp_view(s, t, FilesLayout::Dock, width)
+    }
+}
+
+fn demo_sftp_view(s: &AppState, t: &Palette, layout: FilesLayout, width: f32) -> El {
+    files_root(t, layout, width)
+        .child(sftp_header(s, t, layout))
+        .child(sftp_toolbar(s, t, layout))
+        .children(sftp_inline_bar(s, t, layout))
+        .child(sftp_panes(s, t, layout))
+        .children(transfer_queue(s, t, layout))
 }
 
 // ---------------------------------------------------------------------------------------------
 // Live SFTP view
 // ---------------------------------------------------------------------------------------------
 
-fn live_sftp_view(s: &AppState, t: &Palette) -> El {
-    let header = live_sftp_header(s, t);
+fn live_sftp_view(s: &AppState, t: &Palette, layout: FilesLayout, width: f32) -> El {
+    let header = live_sftp_header(s, t, layout);
     let connected = s.live_sftp_status() == SftpStatus::Connected;
+    let root = files_root(t, layout, width);
     if !connected {
-        return col()
-            .key("sftp-view")
-            .grow(1.0)
-            .min_h(0.0)
-            .w_full()
-            .fill(t.bg)
-            .child(header)
-            .child(live_sftp_blank(s, t));
+        return root.child(header).child(live_sftp_blank(s, t, layout));
     }
-    col()
-        .key("sftp-view")
-        .grow(1.0)
-        .min_h(0.0)
-        .w_full()
-        .fill(t.bg)
-        .child(header)
-        .child(sftp_toolbar(s, t))
-        .children(sftp_replace_bar(s, t))
-        .children(sftp_inline_bar(s, t))
-        .child(
-            row()
-                .key("sftp-panes")
-                .grow(1.0)
-                .min_h(0.0)
-                .w_full()
-                .items_stretch()
-                .child(file_pane(s, t, Side::Local))
-                .child(el().w(1.0).h_full().fill(t.hairline))
-                .child(file_pane(s, t, Side::Remote)),
-        )
-        .child(transfer_queue(s, t))
+    root.child(header)
+        .child(sftp_toolbar(s, t, layout))
+        .children(sftp_replace_bar(s, t, layout))
+        .children(sftp_inline_bar(s, t, layout))
+        .child(sftp_panes(s, t, layout))
+        .children(transfer_queue(s, t, layout))
 }
 
-fn live_sftp_header(s: &AppState, t: &Palette) -> El {
+/// Compact header of the docked Files panel: folder tile, "Files" title, status dot with the
+/// connection sentence and the Hide Files button. The full-window view keeps the "SFTP" header
+/// ("Back to terminal") below.
+fn dock_files_header(t: &Palette, connection: String, color: Color) -> El {
+    row()
+        .key("sftp-header")
+        .w_full()
+        .h(48.0)
+        .min_h(48.0)
+        .items_center()
+        .justify_between()
+        .gap(8.0)
+        .px(10.0)
+        .fill(t.bg)
+        .border_sides([0.0, 0.0, 1.0, 0.0], t.hairline_soft)
+        .child(
+            row()
+                .grow(1.0)
+                .min_w(0.0)
+                .items_center()
+                .gap(8.0)
+                .child(
+                    el().size(28.0, 28.0)
+                        .radius(R_SM)
+                        .fill(t.raised)
+                        .border(1.0, t.hairline)
+                        .center()
+                        .child(icon(Icon::Folder, t.accent_text, 15.0)),
+                )
+                .child(
+                    col()
+                        .gap(1.0)
+                        .min_w(0.0)
+                        .child(
+                            text("Files")
+                                .role("heading")
+                                .level(2)
+                                .font(ts::H2)
+                                .color(t.text),
+                        )
+                        .child(
+                            row()
+                                .gap(6.0)
+                                .items_center()
+                                .child(dot(color, 6.0))
+                                .child(text(connection).font(ts::SMALL).color(t.muted).truncate()),
+                        ),
+                ),
+        )
+        .child(dock_close_button(t))
+}
+
+/// "Hide Files" button of the docked panel: closes the dock and puts focus back on the terminal.
+fn dock_close_button(t: &Palette) -> El {
+    icon_btn_sz(
+        t,
+        "files-dock-close",
+        Icon::X,
+        "Hide Files",
+        IconBtnKind::Ghost,
+        26.0,
+        14.0,
+    )
+    .on_press(|s: &mut AppState, tx: &mut Tx| s.close_files_panel_and_focus(tx))
+}
+
+fn live_sftp_header(s: &AppState, t: &Palette, layout: FilesLayout) -> El {
     let host = s
         .live_sftp_host_id()
         .and_then(|id| s.data.hosts.iter().find(|h| h.id == id));
@@ -148,6 +219,9 @@ fn live_sftp_header(s: &AppState, t: &Palette) -> El {
             )
         },
     );
+    if layout.is_dock() {
+        return dock_files_header(t, connection, color);
+    }
     let remote_path = s.sftp.remote_key();
     row()
         .key("sftp-header")
@@ -220,7 +294,7 @@ fn live_sftp_header(s: &AppState, t: &Palette) -> El {
         )
 }
 
-fn live_sftp_blank(s: &AppState, t: &Palette) -> El {
+fn live_sftp_blank(s: &AppState, t: &Palette, layout: FilesLayout) -> El {
     let has_host = s.live_sftp_host_id().is_some();
     let status = s.live_sftp_status();
     let error = s.live_sftp_error();
@@ -261,7 +335,7 @@ fn live_sftp_blank(s: &AppState, t: &Palette) -> El {
         .w_full()
         .center()
         .gap(10.0)
-        .padding(28.0)
+        .padding(if layout.is_dock() { 18.0 } else { 28.0 })
         .child(
             el().size(46.0, 46.0)
                 .radius(R_LG)
@@ -299,7 +373,7 @@ fn live_sftp_blank(s: &AppState, t: &Palette) -> El {
         .on_drop_hover(|s: &mut AppState, over, _tx| s.live_drop_hover(DropHover::Sftp, over))
 }
 
-fn sftp_replace_bar(s: &AppState, t: &Palette) -> Option<El> {
+fn sftp_replace_bar(s: &AppState, t: &Palette, layout: FilesLayout) -> Option<El> {
     let prompt = s.live_ui.sftp_replace.as_ref()?;
     let where_word = match prompt.side {
         Side::Local => "local folder",
@@ -325,8 +399,8 @@ fn sftp_replace_bar(s: &AppState, t: &Palette) -> Option<El> {
             .w_full()
             .items_center()
             .gap(8.0)
-            .px(16.0)
-            .py(8.0)
+            .px(if layout.is_dock() { 10.0 } else { 16.0 })
+            .py(if layout.is_dock() { 6.0 } else { 8.0 })
             .fill(t.danger_soft)
             .border_sides([0.0, 0.0, 1.0, 0.0], t.danger.alpha(0.45))
             .child(icon(Icon::Warning, t.danger_text, 15.0))
@@ -362,7 +436,7 @@ fn sftp_replace_bar(s: &AppState, t: &Palette) -> Option<El> {
     )
 }
 
-fn sftp_header(s: &AppState, t: &Palette) -> El {
+fn sftp_header(s: &AppState, t: &Palette, layout: FilesLayout) -> El {
     let (connection, color) = match s.focused_tab().and_then(|id| s.tab(id)) {
         Some(tab) => {
             let (c, word) = match tab.status {
@@ -376,6 +450,9 @@ fn sftp_header(s: &AppState, t: &Palette) -> El {
         }
         None => ("No active session".to_owned(), t.faint),
     };
+    if layout.is_dock() {
+        return dock_files_header(t, connection, color);
+    }
     let remote_path = s.sftp.remote_key();
 
     row()
@@ -448,7 +525,46 @@ fn sftp_header(s: &AppState, t: &Palette) -> El {
         )
 }
 
-fn sftp_toolbar(s: &AppState, t: &Palette) -> El {
+/// The Files panes: Local | Remote side by side full-window; Remote stacked above Local in the
+/// narrow dock column. Both layouts report the same `sftp-pane-local` / `sftp-pane-remote` keys
+/// and layout rects, so row drags, drop targets and tests work in either one.
+fn sftp_panes(s: &AppState, t: &Palette, layout: FilesLayout) -> El {
+    if layout.is_dock() {
+        col()
+            .key("sftp-panes")
+            .grow(1.0)
+            .min_h(0.0)
+            .w_full()
+            .child(file_pane(s, t, Side::Remote, layout))
+            .child(el().w_full().h(1.0).min_h(1.0).fill(t.hairline))
+            .child(file_pane(s, t, Side::Local, layout))
+    } else {
+        row()
+            .key("sftp-panes")
+            .grow(1.0)
+            .min_h(0.0)
+            .w_full()
+            .items_stretch()
+            .child(file_pane(s, t, Side::Local, layout))
+            .child(el().w(1.0).h_full().fill(t.hairline))
+            .child(file_pane(s, t, Side::Remote, layout))
+    }
+}
+
+/// The toolbar buttons, built once so the full-window single row and the dock's two compact
+/// rows show the same controls, keys and tooltips.
+struct ToolButtons {
+    upload: El,
+    download: El,
+    new_folder: El,
+    refresh: El,
+    upload_files: Option<El>,
+    rename: El,
+    delete: El,
+    local_folder: Option<El>,
+}
+
+fn sftp_tool_buttons(s: &AppState, t: &Palette) -> ToolButtons {
     let has_selection = s.sftp.active_selected().is_some();
     let target_word = match s.sftp.active_side {
         Side::Local => "local",
@@ -498,58 +614,42 @@ fn sftp_toolbar(s: &AppState, t: &Palette) -> El {
         .help(delete_help)
     };
 
-    row()
-        .key("sftp-toolbar")
-        .w_full()
-        .items_center()
-        .gap(6.0)
-        .px(16.0)
-        .py(8.0)
-        .border_sides([0.0, 0.0, 1.0, 0.0], t.hairline_soft)
-        .child(
-            btn_sm_icon(
-                t,
-                "sftp-upload",
-                "Upload",
-                Icon::Upload,
-                crate::ui::BtnKind::Subtle,
-            )
-            .help("Upload the selected local file to this remote folder")
-            .on_press(|s: &mut AppState| s.sftp_upload()),
+    ToolButtons {
+        upload: btn_sm_icon(
+            t,
+            "sftp-upload",
+            "Upload",
+            Icon::Upload,
+            crate::ui::BtnKind::Subtle,
         )
-        .child(
-            btn_sm_icon(
-                t,
-                "sftp-download",
-                "Download",
-                Icon::Download,
-                crate::ui::BtnKind::Subtle,
-            )
-            .help("Download the selected remote file to this local folder")
-            .on_press(|s: &mut AppState| s.sftp_download()),
+        .help("Upload the selected local file to this remote folder")
+        .on_press(|s: &mut AppState| s.sftp_upload()),
+        download: btn_sm_icon(
+            t,
+            "sftp-download",
+            "Download",
+            Icon::Download,
+            crate::ui::BtnKind::Subtle,
         )
-        .child(el().w(1.0).h(18.0).fill(t.hairline_soft).mx(2.0))
-        .child(
-            btn_sm_icon(
-                t,
-                "sftp-new-folder",
-                "New folder",
-                Icon::Plus,
-                crate::ui::BtnKind::Subtle,
-            )
-            .on_press(|s: &mut AppState| s.sftp_start_new_folder()),
+        .help("Download the selected remote file to this local folder")
+        .on_press(|s: &mut AppState| s.sftp_download()),
+        new_folder: btn_sm_icon(
+            t,
+            "sftp-new-folder",
+            "New folder",
+            Icon::Plus,
+            crate::ui::BtnKind::Subtle,
         )
-        .child(
-            btn_sm_icon(
-                t,
-                "sftp-refresh",
-                "Refresh",
-                Icon::Refresh,
-                crate::ui::BtnKind::Subtle,
-            )
-            .on_press(|s: &mut AppState, tx: &mut Tx| s.sftp_refresh(tx)),
+        .on_press(|s: &mut AppState| s.sftp_start_new_folder()),
+        refresh: btn_sm_icon(
+            t,
+            "sftp-refresh",
+            "Refresh",
+            Icon::Refresh,
+            crate::ui::BtnKind::Subtle,
         )
-        .children(s.is_live().then(|| {
+        .on_press(|s: &mut AppState, tx: &mut Tx| s.sftp_refresh(tx)),
+        upload_files: s.is_live().then(|| {
             btn_sm_icon(
                 t,
                 "sftp-pick-upload",
@@ -559,18 +659,10 @@ fn sftp_toolbar(s: &AppState, t: &Palette) -> El {
             )
             .help("Choose local files to upload into this remote folder")
             .on_press(|s: &mut AppState, tx: &mut Tx| s.live_sftp_pick_upload(tx))
-        }))
-        .child(el().w(1.0).h(18.0).fill(t.hairline_soft).mx(2.0))
-        .child(rename)
-        .child(delete)
-        .child(el().grow(1.0))
-        .children((!s.is_live()).then(|| {
-            text("Click a pane header to aim Rename, Delete, New folder")
-                .font(ts::SMALL)
-                .color(t.muted)
-                .truncate()
-        }))
-        .children(s.is_live().then(|| {
+        }),
+        rename,
+        delete,
+        local_folder: s.is_live().then(|| {
             btn_sm_icon(
                 t,
                 "sftp-pick-root",
@@ -580,10 +672,73 @@ fn sftp_toolbar(s: &AppState, t: &Palette) -> El {
             )
             .help("Choose the folder shown in the left pane")
             .on_press(|s: &mut AppState, tx: &mut Tx| s.live_sftp_pick_local_folder(tx))
-        }))
+        }),
+    }
 }
 
-fn sftp_inline_bar(s: &AppState, t: &Palette) -> Option<El> {
+fn sftp_toolbar(s: &AppState, t: &Palette, layout: FilesLayout) -> El {
+    let b = sftp_tool_buttons(s, t);
+    if layout.is_dock() {
+        // Two compact rows fit the narrow dock column without clipping any label:
+        // transfers and pickers first, then the folder/rename/delete actions.
+        let top = row()
+            .w_full()
+            .items_center()
+            .gap(6.0)
+            .child(b.upload)
+            .child(b.download)
+            .children(b.upload_files)
+            .child(el().grow(1.0))
+            .children(b.local_folder);
+        let bottom = row()
+            .w_full()
+            .items_center()
+            .gap(6.0)
+            .child(b.new_folder)
+            .child(b.refresh)
+            .child(el().w(1.0).h(18.0).fill(t.hairline_soft).mx(2.0))
+            .child(b.rename)
+            .child(b.delete)
+            .child(el().grow(1.0));
+        return col()
+            .key("sftp-toolbar")
+            .w_full()
+            .gap(4.0)
+            .px(10.0)
+            .py(5.0)
+            .border_sides([0.0, 0.0, 1.0, 0.0], t.hairline_soft)
+            .child(top)
+            .child(bottom);
+    }
+
+    row()
+        .key("sftp-toolbar")
+        .w_full()
+        .items_center()
+        .gap(6.0)
+        .px(16.0)
+        .py(8.0)
+        .border_sides([0.0, 0.0, 1.0, 0.0], t.hairline_soft)
+        .child(b.upload)
+        .child(b.download)
+        .child(el().w(1.0).h(18.0).fill(t.hairline_soft).mx(2.0))
+        .child(b.new_folder)
+        .child(b.refresh)
+        .children(b.upload_files)
+        .child(el().w(1.0).h(18.0).fill(t.hairline_soft).mx(2.0))
+        .child(b.rename)
+        .child(b.delete)
+        .child(el().grow(1.0))
+        .children((!s.is_live()).then(|| {
+            text("Click a pane header to aim Rename, Delete, New folder")
+                .font(ts::SMALL)
+                .color(t.muted)
+                .truncate()
+        }))
+        .children(b.local_folder)
+}
+
+fn sftp_inline_bar(s: &AppState, t: &Palette, layout: FilesLayout) -> Option<El> {
     if !s.sftp.folder_open && !s.sftp.rename_open {
         return None;
     }
@@ -653,6 +808,62 @@ fn sftp_inline_bar(s: &AppState, t: &Palette) -> Option<El> {
         edit
     };
 
+    let apply_btn = btn_sm(
+        t,
+        "sftp-inline-apply",
+        apply_label,
+        crate::ui::BtnKind::Primary,
+    )
+    .mt(1.0)
+    .on_press(move |s: &mut AppState, tx: &mut Tx| apply(s, tx));
+    let cancel_btn = btn_sm(t, "sftp-inline-cancel", "Cancel", crate::ui::BtnKind::Ghost)
+        .mt(1.0)
+        .on_press(|s: &mut AppState| s.sftp_cancel_inline());
+    let error_line = error.map(|e| {
+        text(e.to_owned())
+            .key("sftp-inline-error")
+            .role("alert")
+            .font(ts::SMALL)
+            .color(t.danger_text)
+    });
+
+    if layout.is_dock() {
+        // Dock: the explanatory title sits above the input so the field keeps usable width.
+        return Some(
+            col()
+                .key("sftp-inline-bar")
+                .w_full()
+                .gap(4.0)
+                .px(10.0)
+                .py(6.0)
+                .fill(t.raised)
+                .border_sides([0.0, 0.0, 1.0, 0.0], t.hairline)
+                .child(
+                    text(title)
+                        .font(ts::SMALL_MEDIUM)
+                        .color(t.text_soft)
+                        .truncate(),
+                )
+                .child(
+                    row()
+                        .w_full()
+                        .items_start()
+                        .gap(6.0)
+                        .child(
+                            col()
+                                .grow(1.0)
+                                .min_w(0.0)
+                                .items_start()
+                                .gap(3.0)
+                                .child(edit)
+                                .children(error_line),
+                        )
+                        .child(apply_btn)
+                        .child(cancel_btn),
+                ),
+        );
+    }
+
     Some(
         row()
             .key("sftp-inline-bar")
@@ -679,33 +890,14 @@ fn sftp_inline_bar(s: &AppState, t: &Palette) -> Option<El> {
                     .items_start()
                     .gap(4.0)
                     .child(edit)
-                    .children(error.map(|e| {
-                        text(e.to_owned())
-                            .key("sftp-inline-error")
-                            .role("alert")
-                            .font(ts::SMALL)
-                            .color(t.danger_text)
-                    })),
+                    .children(error_line),
             )
-            .child(
-                btn_sm(
-                    t,
-                    "sftp-inline-apply",
-                    apply_label,
-                    crate::ui::BtnKind::Primary,
-                )
-                .mt(1.0)
-                .on_press(move |s: &mut AppState, tx: &mut Tx| apply(s, tx)),
-            )
-            .child(
-                btn_sm(t, "sftp-inline-cancel", "Cancel", crate::ui::BtnKind::Ghost)
-                    .mt(1.0)
-                    .on_press(|s: &mut AppState| s.sftp_cancel_inline()),
-            ),
+            .child(apply_btn)
+            .child(cancel_btn),
     )
 }
 
-fn file_pane(s: &AppState, t: &Palette, side: Side) -> El {
+fn file_pane(s: &AppState, t: &Palette, side: Side, layout: FilesLayout) -> El {
     let is_active = s.sftp.active_side == side;
     let sname = side_name(side);
     let entries: Vec<FileEntry> = s.sftp.entries(side).to_vec();
@@ -714,6 +906,24 @@ fn file_pane(s: &AppState, t: &Palette, side: Side) -> El {
         Side::Local => s.sftp.local_path.clone(),
         Side::Remote => s.sftp.remote_path.clone(),
     };
+    // In-app row drag feedback: the source row is marked and the opposite pane (the only valid
+    // target) gets the outline + hint while the pointer is over it. OS drops keep their own
+    // `drop_hover` state and hint.
+    let row_drag = s.live_ui.row_drag.as_ref();
+    let drag_source = row_drag
+        .filter(|drag| drag.source == side)
+        .map(|drag| drag.name.as_str());
+    let drag_target = row_drag.and_then(|drag| {
+        live_dnd::row_drag_target(
+            drag.source,
+            drag.pointer,
+            s.live_ui.sftp_rects[0],
+            s.live_ui.sftp_rects[1],
+        )
+    });
+    let row_hover = drag_target == Some(side);
+    let os_hover = side == Side::Remote && s.live_ui.drop_hover == DropHover::Sftp;
+    let row_drag_enabled = live_dnd::row_drag_gate(s.row_drag_env());
     let (pane_icon, pane_color) = match side {
         Side::Local => (Icon::Terminal, t.muted),
         Side::Remote => (
@@ -855,7 +1065,7 @@ fn file_pane(s: &AppState, t: &Palette, side: Side) -> El {
             .w_full()
             .items_center()
             .gap(6.0)
-            .pt(46.0)
+            .pt(if layout.is_dock() { 18.0 } else { 46.0 })
             .px(24.0)
             .child(
                 el().size(46.0, 46.0)
@@ -896,7 +1106,9 @@ fn file_pane(s: &AppState, t: &Palette, side: Side) -> El {
         for entry in &entries {
             let name = entry.name.clone();
             let name_handler = name.clone();
+            let name_drag = name.clone();
             let is_sel = selected.as_deref() == Some(entry.name.as_str());
+            let is_dragging = drag_source == Some(entry.name.as_str());
             let (fi, fcolor) = file_icon_paint(entry.kind, t);
             let is_dir = entry.kind == FileKind::Dir;
             let size_text = if is_dir {
@@ -915,17 +1127,23 @@ fn file_pane(s: &AppState, t: &Palette, side: Side) -> El {
                     entry.modified
                 )
             };
-            let row_bg = if is_sel {
+            // The dragged row stays visibly picked up (raised fill + accent border) while the
+            // pointer moves; selection keeps its usual style.
+            let row_bg = if is_dragging {
+                t.raised_2
+            } else if is_sel {
                 if is_active { t.accent_soft } else { t.raised }
             } else {
                 Color::TRANSPARENT
             };
-            let row_border = if is_sel {
+            let row_border = if is_dragging {
+                t.accent_line
+            } else if is_sel {
                 if is_active { t.accent_line } else { t.hairline }
             } else {
                 Color::TRANSPARENT
             };
-            let file_row = row()
+            let mut file_row = row()
                 .key(format!("sftp-{sname}-{}", entry.name))
                 .role("button")
                 .label(a11y)
@@ -972,6 +1190,14 @@ fn file_pane(s: &AppState, t: &Palette, side: Side) -> El {
                         .w(86.0)
                         .align(Align::End),
                 );
+            if row_drag_enabled {
+                // Press + move past Rune's click slop starts an in-app drag; a release over the
+                // opposite pane uploads (Local row) or downloads (Remote row). Plain clicks
+                // still run `on_press` above (Rune suppresses it once the press travelled).
+                file_row = file_row.on_drag(move |s: &mut AppState, d: &mut Drag, _tx: &mut Tx| {
+                    s.live_row_drag(side, &name_drag, is_dir, d);
+                });
+            }
             list = list.child(file_row);
         }
         list
@@ -981,59 +1207,100 @@ fn file_pane(s: &AppState, t: &Palette, side: Side) -> El {
         .key(format!("sftp-pane-{sname}"))
         .grow(1.0)
         .min_w(0.0)
-        .h_full()
-        .min_h(0.0)
-        .fill(if is_active { t.panel } else { t.bg });
-    if side == Side::Remote && s.is_live() {
-        // Remote pane = live upload drop target. A constant 2px border (transparent when idle)
-        // shows the accent outline on drag hover without shifting the list.
-        let hovered = s.live_ui.drop_hover == DropHover::Sftp;
-        pane = pane
-            .border(
-                2.0,
-                if hovered {
-                    t.accent
-                } else {
-                    Color::TRANSPARENT
-                },
+        .min_h(0.0);
+    // Full-window panes fill the height of the side-by-side row; dock panes stack in a column
+    // and each takes half of its height.
+    pane = if layout.is_dock() {
+        pane.w_full()
+    } else {
+        pane.h_full()
+    };
+    pane = pane.fill(if is_active { t.panel } else { t.bg });
+    if s.is_live() {
+        if side == Side::Remote {
+            // Remote pane = OS file drop target (uploads into the current remote folder).
+            pane = pane
+                .accepts_drag(|s: &AppState, _| live_dnd::drop_gate(s.is_live(), s.mode, s.overlay))
+                .on_drop_files(|s: &mut AppState, paths, tx| s.live_drop_sftp(paths, tx))
+                .on_drop_hover(|s: &mut AppState, over, _tx| {
+                    s.live_drop_hover(DropHover::Sftp, over);
+                });
+        }
+        // Report the pane's window rect for in-app row drag targets (the pane wrapper sits
+        // outside the scrolling file list, so this fires on real layout changes only).
+        let index = if side == Side::Local { 0 } else { 1 };
+        pane = pane.on_layout_tx(move |s: &mut AppState, rect: [f32; 4], _tx: &mut Tx| {
+            s.live_set_sftp_rect(index, rect);
+        });
+    }
+    pane = pane
+        .child(header)
+        .child(crumbs)
+        .child(col_head)
+        .child(viewport.padding(0.0).child(list));
+    if s.is_live() && (row_hover || os_hover) {
+        // Out-of-flow accent outline (no layout shift while highlighting). Plain visual only:
+        // it takes no pointer input, so rows, drops and clicks beneath it keep working.
+        pane = pane.child(
+            el().key(format!("sftp-pane-outline-{sname}"))
+                .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+                .border(2.0, t.accent)
+                .radius(R_MD)
+                .a11y_hidden(),
+        );
+        let (hint_key, hint_icon, hint_text) = if row_hover {
+            if side == Side::Remote {
+                (
+                    "sftp-row-drop-hint",
+                    Icon::Upload,
+                    format!("Drop to upload to {}", s.sftp.remote_key()),
+                )
+            } else {
+                (
+                    "sftp-row-drop-hint",
+                    Icon::Download,
+                    format!("Drop to download to {}", s.local_location_label()),
+                )
+            }
+        } else {
+            (
+                "sftp-drop-hint",
+                Icon::Upload,
+                format!("Drop to upload to {}", s.sftp.remote_key()),
             )
-            .accepts_drag(|s: &AppState, _| live_dnd::drop_gate(s.is_live(), s.mode, s.overlay))
-            .on_drop_files(|s: &mut AppState, paths, tx| s.live_drop_sftp(paths, tx))
-            .on_drop_hover(|s: &mut AppState, over, _tx| s.live_drop_hover(DropHover::Sftp, over));
-        if hovered {
-            let hint = row()
-                .key("sftp-drop-hint")
+        };
+        pane = pane.child(
+            row()
+                .key(hint_key)
                 .pin(Some(6.0), Some(5.0), Some(6.0), None)
                 .h(30.0)
                 .px(10.0)
                 .items_center()
                 .gap(7.0)
                 .radius(R_SM)
-                .fill(t.accent_soft)
+                // Opaque so the hint cleanly covers the pane header beneath it while hovering.
+                .fill(t.raised)
                 .border(1.0, t.accent_line)
-                .child(icon(Icon::Upload, t.accent_text, 14.0))
+                .shadow(8.0, 20.0, t.shadow_soft)
+                .child(icon(hint_icon, t.accent_text, 14.0))
                 .child(
-                    text(format!("Drop to upload to {}", s.sftp.remote_key()))
+                    text(hint_text)
                         .font(ts::SMALL_MEDIUM)
                         .color(t.accent_text)
                         .truncate()
                         .grow(1.0),
-                );
-            return pane
-                .child(header)
-                .child(crumbs)
-                .child(col_head)
-                .child(viewport.padding(0.0).child(list))
-                .child(hint);
-        }
+                ),
+        );
     }
-    pane.child(header)
-        .child(crumbs)
-        .child(col_head)
-        .child(viewport.padding(0.0).child(list))
+    pane
 }
 
-fn transfer_queue(s: &AppState, t: &Palette) -> El {
+fn transfer_queue(s: &AppState, t: &Palette, layout: FilesLayout) -> Option<El> {
+    let dock = layout.is_dock();
+    if dock && s.sftp.transfers.is_empty() {
+        // The dock only borrows vertical space for transfers while there are any.
+        return None;
+    }
     let active = s
         .sftp
         .transfers
@@ -1053,7 +1320,7 @@ fn transfer_queue(s: &AppState, t: &Palette) -> El {
         .min_h(34.0)
         .items_center()
         .gap(8.0)
-        .px(16.0)
+        .px(if dock { 10.0 } else { 16.0 })
         .border_sides([0.0, 0.0, 1.0, 0.0], t.hairline_soft)
         .child(icon(Icon::Transfer, t.accent_text, 15.0))
         .child(text("Transfers").font(ts::LABEL).color(t.text_soft))
@@ -1109,15 +1376,18 @@ fn transfer_queue(s: &AppState, t: &Palette) -> El {
             .child(list)
     };
 
-    col()
-        .key("sftp-transfers")
-        .w_full()
-        .h(168.0)
-        .min_h(168.0)
-        .fill(t.panel)
-        .border_sides([1.0, 0.0, 0.0, 0.0], t.hairline)
-        .child(header)
-        .child(body)
+    let queue_h = if dock { 136.0 } else { 168.0 };
+    Some(
+        col()
+            .key("sftp-transfers")
+            .w_full()
+            .h(queue_h)
+            .min_h(queue_h)
+            .fill(t.panel)
+            .border_sides([1.0, 0.0, 0.0, 0.0], t.hairline)
+            .child(header)
+            .child(body),
+    )
 }
 
 fn transfer_row(t: &Palette, tr: &Transfer) -> El {

@@ -75,15 +75,15 @@ v0.1 defines the single-user core. v0.2 builds on it; both are required for the 
 
 | Capability | What it must do |
 |---|---|
-| Split panes | Split the tab area horizontally or vertically, resize panes, focus pane, close pane; each pane owns one terminal session |
+| Split menu | Toolbar Split menu with two options: **Split terminal** (pair the active terminal side by side with another open tab; flat two-pane split persisted as active/secondary/split; disabled with helper copy when only one tab exists) and **Dock Files** (Files panel beside the terminal on windows ≥1100 pt, full-window Files view below 1100 pt; the dock follows the active tab's host and closes on last tab/lock). Vertical or nested terminal split trees are not in v0.2 |
 | Workspace restore | Restore open tabs, panes and layout at next launch; restored panes start disconnected and never authenticate without user action |
-| SFTP dual-pane | Browse local and remote files, navigate, upload and download with 64 KiB streaming through a temporary `.part` file then rename, mkdir, rename, delete, progress and cancel |
+| SFTP dual-pane | Browse local and remote files, navigate, upload and download with 64 KiB streaming through a temporary `.part` file then rename, mkdir, rename, delete, progress and cancel; drag file rows between the Local and Remote panes to upload (local → remote) or download (remote → local); dock Files beside the terminal |
 | Local port forwarding | Saved rules per host (`-L`), manually started or auto-started with the session, status per rule, cancelled on stop/disconnect; non-loopback bind addresses show an exposure warning |
 | Jump-host chains | Connect through an ordered chain of saved hosts; each hop is authenticated and host-key verified individually |
 | OpenSSH config import (basic) | Import concrete `Host` entries from a user-selected config file into the host plan preview |
 | Groups and identities extras | Group management (create, rename, reorder, delete), keys reusable across hosts with clear usage display |
 | Import/export completion | Preview New/Replace/Skip/Conflict, known-host conflict policy, summary report, caps, transaction rollback guarantees |
-| Drag & drop (OS file drop) | Drop local files from the OS file manager onto the remote SFTP pane to upload them into the current remote folder; drop local paths onto a connected terminal pane to insert shell-quoted paths (bracketed paste, not executed); drop a RustyTerm export file onto the window to open the import preview. Hover highlight and rejection feedback; folders are rejected with the same "Folder transfer isn't supported yet" rule. In-app dragging between local and remote panes is still out of scope |
+| Drag & drop | **OS file drop:** local files from the OS file manager onto the remote SFTP pane upload into the current remote folder; local paths onto a connected terminal pane insert shell-quoted paths (bracketed paste, not executed); a RustyTerm export file onto the window opens the import preview; hover highlight and rejection feedback; folders are rejected with "Folder transfer isn't supported yet". **In-app row drag in Files:** drag a local file row onto the Remote pane to upload, or a remote file row onto the Local pane to download (floating chip, target outline + hint, Replace flow, Esc cancels, same-pane drops no-op). Multi-row drag is not in v0.2 |
 | Optional v0.2 stretch goals | Opt-in encrypted session logs; dynamic SOCKS5 forwarding (`-D`) as best effort; only shipped if they meet the security and quality bars in `security.md` |
 | Release hygiene | Performance measurements recorded in release notes, supply-chain gate (`cargo-deny`, advisories), clean-machine smoke test, installers + release ZIP, signed update manifest, docs current |
 
@@ -150,8 +150,8 @@ v0.1 defines the single-user core. v0.2 builds on it; both are required for the 
 
 ### 5.6 SFTP
 
-- The SFTP panel attaches to the active host session through a separate channel; it does not open a second SSH connection when a session for that host is active in the tab.
-- Any remote operation is user-initiated. Starting directory is the remote home directory; the local pane starts at the user's home directory or the last used directory.
+- The SFTP panel (docked beside the terminal, or full-window on narrow windows) opens its own SSH connection chain for the host (ADR-0008) with the same jump hosts, per-hop host-key verification/TOFU flow and vault credentials; it does not reuse the interactive session's channel.
+- Any remote operation is user-initiated. Starting directory is the remote home directory; the local pane starts at the user's home directory.
 - Uploads write to `<name>.part` in the target directory and rename on success; downloads write to `<name>.part` locally and rename over the confirmed destination on success. Cancel or failure removes the `.part` file.
 - Overwriting an existing destination asks for confirmation. Transfer queue shows per-item progress, speed-independent byte counts, and Cancel; completed/failed items stay visible until dismissed.
 - v0.2 transfers individual files only; recursive folder transfer is out of scope (the UI states this when a folder is selected).

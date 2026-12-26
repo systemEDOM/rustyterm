@@ -64,3 +64,11 @@ lto = "thin"
 codegen-units = 16
 strip = true
 panic = "abort"
+
+# Optimize dependencies (Rune etc.) in dev/test builds while the app crate stays at opt-level 0
+# for fast incremental edits: this narrows the debug-vs-release memory gap without unoptimized
+# framework code inflating resident allocations. `[profile.dev] opt-level = 1` for the workspace
+# crates was tried for UI fluidity and rejected: debug palette-typing CPU did not improve
+# (0.33-0.52 s vs 0.30-0.44 s at opt-level 0) while the dev rebuild grew from ~47 s to ~75 s.
+[profile.dev.package."*"]
+opt-level = 2

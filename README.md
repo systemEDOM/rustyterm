@@ -45,8 +45,8 @@ Everything listed here is part of the v0.2 "Workspace" target; see [PLAN.md](PLA
 
 **v0.2 workspace**
 
-- Split panes (horizontal/vertical) and workspace restore; restored panes start disconnected and never authenticate on their own.
-- SFTP dual-pane client: browse, upload, download, mkdir, rename, delete, with progress, cancel and `.part`-then-rename writes.
+- Split menu: split the terminal side by side with another open tab, or dock the Files (SFTP) panel beside the terminal; workspace restore brings tabs back disconnected and never authenticates on its own.
+- SFTP dual-pane client: browse, upload, download, mkdir, rename, delete, with progress, cancel and `.part`-then-rename writes. Drag file rows between the Local and Remote panes (or drop local files from Explorer onto the Remote pane) to upload/download, and dock Files next to the terminal from the Split menu.
 - Jump-host chains where every hop authenticates and is host-key verified on its own.
 - Local port forwarding (`-L`), loopback by default, with an exposure warning for non-loopback binds. Dynamic SOCKS5 (`-D`) is a stretch goal.
 
@@ -61,6 +61,10 @@ Design renders of the Rune desktop UI, rendered headlessly with synthetic demo d
 | SFTP dual-pane | Host-key verification |
 |---|---|
 | ![SFTP](docs/assets/sftp.png) | ![Host-key prompt](docs/assets/host-key.png) |
+
+| Files dock beside the terminal (live) |
+|---|
+| ![Files dock](docs/assets/files-dock.png) |
 
 ## Non-goals
 

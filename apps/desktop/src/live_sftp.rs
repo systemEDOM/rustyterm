@@ -31,14 +31,19 @@ pub struct LocalListing {
 }
 
 /// Where a destination conflict came from; confirming it starts the real transfer.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ReplaceSource {
-    Upload { paths: Vec<PathBuf> },
-    Download { remote: String },
+    Upload {
+        paths: Vec<PathBuf>,
+    },
+    /// Remote file names to download into the local folder (one or more conflicting files).
+    Download {
+        remotes: Vec<String>,
+    },
 }
 
 /// Pending "file already exists here — replace?" confirmation shown above the panes.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ReplacePrompt {
     pub side: Side,
     /// First conflicting destination name.
@@ -201,7 +206,7 @@ impl AppState {
         path
     }
 
-    fn local_full_path_in(&self, folder: &[String], file: &str) -> PathBuf {
+    pub(crate) fn local_full_path_in(&self, folder: &[String], file: &str) -> PathBuf {
         let mut path = self
             .live
             .as_ref()
@@ -211,6 +216,18 @@ impl AppState {
         }
         path.push(file);
         path
+    }
+
+    /// Breadcrumb-style label for the current local folder without the OS username: the local
+    /// root's label (`Home` or the chosen folder's name) plus the relative path inside it.
+    #[must_use]
+    pub fn local_location_label(&self) -> String {
+        let root = self.local_root_label();
+        if self.sftp.local_path.is_empty() {
+            root.to_owned()
+        } else {
+            format!("{root}/{}", self.sftp.local_path.join("/"))
+        }
     }
 
     fn remote_entry_exists(&self, name: &str) -> bool {
@@ -230,8 +247,26 @@ impl AppState {
 
     // ----- Entering the live Files panel ------------------------------------------------------
 
-    /// Opens the live Files panel for the focused tab's host, connecting SFTP lazily.
+    /// Opens the live Files panel full-window for `host_id` (the legacy entry point used by
+    /// direct callers and tests). The dock toggle uses [`Self::enter_live_sftp_panel`].
     pub fn enter_live_sftp(&mut self, host_id: Uuid) {
+        self.attach_live_sftp(host_id);
+        self.files_dock = false;
+        self.view = MainView::Sftp;
+    }
+
+    /// Opens the live Files panel as the dock beside the terminal for `host_id`: the terminal
+    /// stays the main view and narrow windows render the panel full-window instead.
+    pub fn enter_live_sftp_panel(&mut self, host_id: Uuid) {
+        self.attach_live_sftp(host_id);
+        self.files_dock = true;
+        self.view = MainView::Terminal;
+    }
+
+    /// Attaches (or re-attaches) the live Files panel to `host_id`, connecting SFTP lazily. The
+    /// caller decides whether the panel is shown full-window or docked.
+    fn attach_live_sftp(&mut self, host_id: Uuid) {
+        self.live_cancel_row_drag();
         let previous = self.live.as_ref().and_then(|live| live.sftp_host);
         let local_ready = self.live.as_ref().is_some_and(|live| live.local_ready);
         if previous != Some(host_id) {
@@ -249,7 +284,6 @@ impl AppState {
         } else if !local_ready {
             self.live_sftp_init_local();
         }
-        self.view = MainView::Sftp;
         self.sftp_cancel_inline();
         self.live_ui.sftp_replace = None;
 
@@ -274,6 +308,23 @@ impl AppState {
         self.live_refresh_transfers();
     }
 
+    /// Keeps an open Files dock attached to the active tab's host after tab or host switches,
+    /// and closes it when no host tab is left. No-op while the dock is closed or in demo mode
+    /// (the demo sample trees do not belong to a host).
+    pub fn sync_files_dock_host(&mut self) {
+        if !self.files_dock || !self.is_live() {
+            return;
+        }
+        let host = self
+            .active_tab
+            .and_then(|id| self.tab(id))
+            .and_then(|tab| tab.profile.host_id);
+        match host {
+            Some(host_id) => self.attach_live_sftp(host_id),
+            None => self.close_files_panel(),
+        }
+    }
+
     /// Re-reads the service SFTP view for `host_id`, caches it and mirrors it into the panel.
     pub(crate) fn live_sync_sftp(&mut self, host_id: Uuid) -> bool {
         let Some(service) = self.live_service() else {
@@ -291,6 +342,10 @@ impl AppState {
 
     /// Mirrors `SftpView` into `SftpState` (remote breadcrumbs + current folder entries).
     pub(crate) fn live_apply_sftp_view(&mut self, view: &SftpView) -> bool {
+        if view.status != SftpStatus::Connected {
+            // A disconnect/error mid-drag clears any in-app row drag (and its chip/outline).
+            self.live_cancel_row_drag();
+        }
         let components: Vec<String> = view
             .cwd
             .split('/')
@@ -967,7 +1022,7 @@ impl AppState {
         }
     }
 
-    /// Live Download button: downloads the selected remote file into the current local folder,
+    /// Live "Download" button: downloads the selected remote file into the current local folder,
     /// asking before replacing an existing local file.
     pub fn live_sftp_download(&mut self) {
         if self.live_sftp_status() != SftpStatus::Connected {
@@ -985,17 +1040,46 @@ impl AppState {
             );
             return;
         }
-        let local_target = self.local_full_path().join(&entry.name);
-        if std::fs::metadata(&local_target).is_ok_and(|meta| meta.is_file()) {
-            self.live_ui.sftp_replace = Some(ReplacePrompt {
-                side: Side::Local,
-                name: entry.name.clone(),
-                also: 0,
-                source: ReplaceSource::Download { remote: entry.name },
-            });
+        self.live_sftp_download_names(&[entry.name]);
+    }
+
+    /// Downloads the named remote files into the current local folder (toolbar Download, in-app
+    /// row drag). Files that already exist locally raise one `Replace & download` bar covering
+    /// the conflicting set; the rest start immediately through `sftp_download`.
+    pub fn live_sftp_download_names(&mut self, names: &[String]) {
+        if names.is_empty() {
             return;
         }
-        self.start_live_download(&entry.name);
+        if self.live_sftp_status() != SftpStatus::Connected {
+            self.push_toast(ToastKind::Info, "Connect SFTP before downloading");
+            return;
+        }
+        let local_dir = self.local_full_path();
+        let mut clean: Vec<String> = Vec::new();
+        let mut conflicts: Vec<String> = Vec::new();
+        for name in names {
+            if name.is_empty() || name.ends_with(".part") {
+                continue;
+            }
+            if std::fs::metadata(local_dir.join(name)).is_ok_and(|meta| meta.is_file()) {
+                conflicts.push(name.clone());
+            } else {
+                clean.push(name.clone());
+            }
+        }
+        for name in &clean {
+            self.start_live_download(name);
+        }
+        if let Some(first) = conflicts.first() {
+            self.live_ui.sftp_replace = Some(ReplacePrompt {
+                side: Side::Local,
+                name: first.clone(),
+                also: conflicts.len().saturating_sub(1),
+                source: ReplaceSource::Download { remotes: conflicts },
+            });
+        } else if clean.is_empty() {
+            self.push_toast(ToastKind::Info, "No downloadable files were selected");
+        }
     }
 
     fn start_live_download(&mut self, remote_name: &str) {
@@ -1026,7 +1110,11 @@ impl AppState {
                     self.start_live_upload(path);
                 }
             }
-            ReplaceSource::Download { remote } => self.start_live_download(&remote),
+            ReplaceSource::Download { remotes } => {
+                for remote in &remotes {
+                    self.start_live_download(remote);
+                }
+            }
         }
     }
 

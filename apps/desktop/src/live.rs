@@ -32,7 +32,7 @@ use crate::backend::*;
 use crate::backend::{
     ImportReport as ServiceImportReport, TransferStatus as ServiceTransferStatus,
 };
-use crate::live_dnd::DropHover;
+use crate::live_dnd::{DropHover, RowDrag};
 use crate::live_ie::LiveIeState;
 use crate::live_security::LiveSecurityUi;
 use crate::live_sftp::{LocalListing, ReplacePrompt};
@@ -56,6 +56,23 @@ const CELL_W_EM: f32 = 0.6;
 const LINE_H_FACTOR: f32 = 1.52;
 const AUTO_LOCK_TICK: Duration = Duration::from_secs(20);
 const EVENT_WAIT: Duration = Duration::from_millis(250);
+
+/// Drops repeated `PaneActivity` hints for the same pane within one poll: the handler re-reads
+/// the latest snapshot, so one hint per pane covers any burst that arrived since the last poll.
+/// Other events keep their order and count.
+pub(crate) fn dedupe_pane_activity(events: Vec<AppEvent>) -> Vec<AppEvent> {
+    let mut seen: std::collections::HashSet<Uuid> = std::collections::HashSet::new();
+    let mut out = Vec::with_capacity(events.len());
+    for event in events {
+        if let AppEvent::PaneActivity { pane_id } = &event
+            && !seen.insert(*pane_id)
+        {
+            continue;
+        }
+        out.push(event);
+    }
+    out
+}
 
 // ---------------------------------------------------------------------------------------------
 // Live backend state
@@ -254,8 +271,8 @@ impl Drop for LiveBackend {
 }
 
 /// Live-only UI state for the screens that only exist against a real `AppService`: the
-/// import/export wizard, Settings security, the SFTP Replace bar, the updater and the current
-/// file-drag hover target.
+/// import/export wizard, Settings security, the SFTP Replace bar, the updater, the file-drag
+/// states and the current file-drag hover target.
 #[derive(Default)]
 pub struct LiveUi {
     pub ie: LiveIeState,
@@ -264,6 +281,10 @@ pub struct LiveUi {
     pub sftp_replace: Option<ReplacePrompt>,
     pub updater: LiveUpdater,
     pub drop_hover: DropHover,
+    /// In-app Files row drag (press + move on a Local/Remote row), if any.
+    pub row_drag: Option<RowDrag>,
+    /// Laid-out window rects `[x, y, w, h]` of the Local and Remote panes (row-drag targets).
+    pub sftp_rects: [Option<[f32; 4]>; 2],
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -367,6 +388,7 @@ impl AppState {
             sidebar_collapsed: false,
             sidebar_filter: SidebarFilter::All,
             view: MainView::Terminal,
+            files_dock: false,
             tabs: Vec::new(),
             active_tab: None,
             split_tab: None,
@@ -765,6 +787,7 @@ impl AppState {
         self.onboarding = OnboardingState::default();
         self.focus_initialized = false;
         self.view = MainView::Terminal;
+        self.files_dock = false;
         self.tabs.clear();
         self.active_tab = None;
         self.split_tab = None;
@@ -822,6 +845,7 @@ impl AppState {
         self.overlay = Overlay::None;
         self.overlay_return = "search-trigger".into();
         self.view = MainView::Terminal;
+        self.files_dock = false;
         self.focus_initialized = false;
         self.keychain = KeychainState::default();
         self.live_restore_workspace(workspace);
@@ -1089,6 +1113,7 @@ impl AppState {
         self.focused_terminal = Some(id);
         self.view = MainView::Terminal;
         self.focus_initialized = true;
+        self.sync_files_dock_host();
         id
     }
 
@@ -1178,7 +1203,7 @@ impl AppState {
                 self.persist_workspace_live();
                 tx.focus(format!("term-{id}"), false);
             }
-            None => self.push_toast(ToastKind::Info, "Open another host to split the view"),
+            None => self.push_toast(ToastKind::Info, "Open another tab first"),
         }
     }
 
@@ -1320,10 +1345,12 @@ impl AppState {
     }
 
     /// Recomputes the terminal grid from the rendered viewport and resizes the pane when it
-    /// changed. Called from the live terminal's `on_layout_tx`.
-    pub fn live_terminal_layout(&mut self, tab_id: usize, width: f32, height: f32) {
+    /// changed. Called from the live terminal's `on_layout_tx`; returns `true` only when columns
+    /// or rows changed, so the handler can mark an unchanged report `Tx::live_only` and skip a
+    /// whole-window rebuild on window edges or dock changes that stay within the same cell grid.
+    pub fn live_terminal_layout(&mut self, tab_id: usize, width: f32, height: f32) -> bool {
         if !width.is_finite() || !height.is_finite() || width <= 0.0 || height <= 0.0 {
-            return;
+            return false;
         }
         let px = self.settings.term_px.max(6.0);
         let cell_w = px * CELL_W_EM;
@@ -1335,13 +1362,13 @@ impl AppState {
             .floor()
             .clamp(4.0, 200.0) as u16;
         let Some(tab) = self.tab_mut(tab_id) else {
-            return;
+            return false;
         };
         let Some(live) = tab.live.as_mut() else {
-            return;
+            return false;
         };
         if live.cols == cols && live.rows == rows {
-            return;
+            return false;
         }
         live.cols = cols;
         live.rows = rows;
@@ -1350,6 +1377,7 @@ impl AppState {
         {
             let _ = service.resize_pane(pane_id, cols, rows);
         }
+        true
     }
 
     /// Live quick connect. `AppService` connects saved hosts only, so an unsaved target is
@@ -2320,7 +2348,7 @@ impl AppState {
         if let Some(service) = self.live_service() {
             service.events().drain_into(&mut events, 1024);
         }
-        for event in events {
+        for event in dedupe_pane_activity(events) {
             if self.live_handle_event(event) {
                 changed = true;
             }
@@ -2502,13 +2530,19 @@ impl AppState {
         let Some(live) = tab.live.as_mut() else {
             return false;
         };
+        let snapshot_changed = live.cols != snapshot.cols
+            || live.rows != snapshot.rows
+            || live.snapshot.as_ref() != Some(&snapshot);
         live.cols = snapshot.cols;
         live.rows = snapshot.rows;
-        live.snapshot = Some(snapshot);
+        if snapshot_changed {
+            live.snapshot = Some(snapshot);
+        }
         if tab.status != ConnStatus::Connected {
             tab.status = ConnStatus::Connected;
             live.error = None;
+            return true;
         }
-        true
+        snapshot_changed
     }
 }

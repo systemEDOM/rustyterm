@@ -1,6 +1,6 @@
 # Wiring `AppService` into the Rune desktop app
 
-Status: **live mode is wired end-to-end** (Phase A + Phase B + UPD-02 + DND-01). A normal launch
+Status: **live mode is wired end-to-end** (Phase A + Phase B + UPD-02 + DND-01 + in-app Files row drags + Split menu / Files dock). A normal launch
 (`cargo run -p rustyterm`) runs against the real `AppService`
 (`crates/rustyterm-app/src/service.rs`) and `rustyterm-updater`
 (`crates/rustyterm-updater/`); the in-memory demo backend stays behind `RUSTYTERM_DEMO=1` or any
@@ -14,11 +14,11 @@ tests keep working.
 | `src/live_ie.rs` | Live Export, Import wizard, OpenSSH config import and key-file import (pending material, plan/apply jobs, native dialogs) |
 | `src/live_security.rs` | Settings → Security: master password change, Windows unlock enable/disable (job runner, write-only fields) |
 | `src/live_updater.rs` | Auto-updater: phases, updater worker (check / download+verify+stage / apply), startup-apply helper, Settings → Updates state, restart strip state, `confirm_healthy` after unlock |
-| `src/live_dnd.rs` | OS file drag & drop: pure `classify_drop` / `terminal_drop_text` / `is_import_drop` + thin `on_drop_*` handlers reusing the live upload, paste and Import flows |
+| `src/live_dnd.rs` | OS file drag & drop (pure `classify_drop` / `terminal_drop_text` / `is_import_drop` + thin `on_drop_*` handlers reusing the live upload, paste and Import flows) and in-app Files row drags (pure `classify_row_drag_release` / `row_drag_target` / `row_drag_past_slop` + `El::on_drag` on rows: Local→Remote upload, Remote→Local download) |
 | `src/backend.rs` | Desktop-owned re-exports of every `rustyterm-app` and `rustyterm-updater` type used here (the only crate border for service/updater types) |
-| `src/state.rs` / `src/actions.rs` | Demo backend (unchanged behaviour) with `if self.is_live() { … }` dispatches into the live modules |
-| `src/main.rs` | Startup self-replace (`apply_on_startup` → `restart_into` → exit, live mode only) before Rune starts; `AppSpec.setup` captures Rune's waker; `poll` dispatches live/demo; `on_key` adds Ctrl+Shift+S (Files); root drop target for export files; restart-confirm modal |
-| `src/ui/**` | Reads only `AppState`; live additions: live terminal surface + drop wrapper (`terminal_view.rs`, `shell.rs`), auth busy/device-unlock states (`auth.rs`), live SFTP header/blank/replace bars + drop hint (`sftp.rs`), live IE overlay (`ie.rs::live_import_export_overlay`), live Settings security + Updates (`tools.rs`), update strip + restart confirmation + drop-import overlay (`shell.rs`), "Choose file…" key import (`keys.rs`), empty-keychain form (`keys.rs`) |
+| `src/state.rs` / `src/actions.rs` | Demo backend (unchanged behaviour) with `if self.is_live() { … }` dispatches into the live modules; Split menu state (`Overlay::SplitMenu`), the UI-only `files_dock` flag and the `toggle_files_panel` / `close_files_panel` / `split_menu_*` actions |
+| `src/main.rs` | Startup self-replace (`apply_on_startup` → `restart_into` → exit, live mode only) before Rune starts; `AppSpec.setup` captures Rune's waker; `poll` dispatches live/demo; `view` passes `cx.window_width()` for the Files-dock breakpoint; `on_key` adds Ctrl+Shift+S (Files panel toggle); root drop target for export files; restart-confirm modal |
+| `src/ui/**` | Reads only `AppState`; live additions: live terminal surface + drop wrapper (`terminal_view.rs`, `shell.rs`), auth busy/device-unlock states (`auth.rs`), live SFTP header/blank/replace bars + drop hint (`sftp.rs`), Files dock layout (`sftp.rs::files_dock_view`, `FilesLayout`), Split menu (`shell.rs::split_menu_overlay`), live IE overlay (`ie.rs::live_import_export_overlay`), live Settings security + Updates (`tools.rs`), update strip + restart confirmation + drop-import overlay (`shell.rs`), "Choose file…" key import (`keys.rs`), empty-keychain form (`keys.rs`) |
 
 `apps/desktop/Cargo.toml` links `rustyterm-updater = { workspace = true }` (the crate handles the
 GitHub Releases check, Ed25519 signature and SHA-256 verification, staging and apply) and enables
@@ -122,8 +122,11 @@ Event handling (`live_handle_event`):
 
 ## 5. Live SFTP / Files panel (`live_sftp.rs`, `ui/sftp.rs`)
 
-- **Open**: tab-strip "Files" button, palette "Browse files (SFTP)", or **Ctrl+Shift+S** (toggles
-  back to the terminal). The panel attaches to the focused tab's host (`enter_live_sftp`) and
+- **Open**: tab-strip "Files" button, palette "Browse files (SFTP)", the Split menu's **Dock
+  Files** item, or **Ctrl+Shift+S** all toggle the same Files panel (`toggle_files_panel`):
+  on a workspace at least `FILES_DOCK_MIN_W` (1100 pt) wide it docks beside the terminal
+  (§5.1); on narrower windows it stays the full-window Files view. The panel attaches to the
+  active tab's host (`enter_live_sftp_panel` in the dock, `enter_live_sftp` full-window) and
   connects lazily with `sftp_connect` when the service view is `Disconnected` without an error.
   No host tab → toast "Open a host session before browsing files".
 - **States**: `Connecting` / `Disconnected` / `Error` render a blank state (`sftp-blank`) with the
@@ -156,6 +159,56 @@ Event handling (`live_handle_event`):
   cancellation each toast once (transition tracking, seeded for the ids returned by upload/
   download so tiny files still notify).
 - **Workspace layout**: `WorkspaceTabKind::Sftp` tabs are still not restored (terminal tabs only).
+
+### 5.1 Split options: Split terminal + Files dock (`state.rs`, `actions.rs`, `ui/shell.rs`, `ui/sftp.rs`)
+
+The toolbar **Split** button opens an anchored menu (`Overlay::SplitMenu`,
+`shell::split_menu_overlay`) instead of toggling a split directly, so both kinds of split are
+visible and the old dead-end toast is gone:
+
+- **Split terminal** — two terminal panes side by side with another open tab (`toggle_split` /
+  `live_toggle_split`, persisted in `WorkspaceLayout::split` / `secondary`). Enabled when a
+  second tab is open or a terminal split is already on (then it is checked and choosing it
+  stops the split); with one tab it is disabled with helper "Open another host or tab first."
+  (demo no longer auto-opens `prod-web-02` from the toolbar; open a second host first).
+- **Dock Files** — the Files (SFTP) panel beside the terminal (`files_dock: bool`, UI-only,
+  never persisted). Enabled with an active tab (helper "SFTP files beside the active
+  terminal."); checked while the Files panel is open and choosing it hides the panel. With no
+  tabs the Split button itself is disabled (as before).
+- The menu is `role="menu"` / `menuitemcheckbox` items with `checked` state, `help` copy and
+  the `Ctrl Shift S` hint; it is an anchored modal popover (Escape, a press outside or choosing
+  an item closes it, focus returns to the Split button). `Files` reads as active while the
+  Files panel is open; `Split` reads as active while either split is on.
+
+**Dock layout** (`FilesLayout::{Full, Dock}` in `ui/sftp.rs`):
+
+- Breakpoint: the workspace width comes from `cx.window_width()` on the first pass (no
+  `on_layout_tx` round trip). At `>= 1100` pt with the dock open, `workspace_view` renders
+  `[terminal region | Files dock]` (`workspace-split` / `terminal-region` / `files-dock`); the
+  terminal region keeps its single pane, terminal split (`split-view`) or empty state, so
+  terminal split and the Files dock can be on at once. Dock width is
+  `(width * 0.42).clamp(480, 600)` pt (480 pt is the minimum that fits the live two-row
+  toolbar). Below 1100 pt the same request falls back to the full-window Files view
+  (`sftp-view` with the "Back to terminal" header); `Back to terminal`, the Files button,
+  Ctrl+Shift+S and Hide Files all close the panel.
+- Dock chrome: compact header `Files` + host/status sentence + `files-dock-close` ("Hide
+  Files"); two-row toolbar (Upload / Download / Upload files… / Local folder…, then New folder
+  / Refresh / Rename / Delete) with the same keys, labels and tooltips as the full toolbar;
+  panes stacked **Remote above Local** (`sftp-panes` column, divider, same `sftp-pane-*` keys,
+  breadcrumbs, column heads and row drag/drop targets); Replace and inline New folder/Rename
+  bars reflow for the narrow column (the inline title sits above the field); the transfer
+  queue is shown only while transfers exist (136 pt) instead of the full-window empty-state
+  block, and is absent otherwise so the panes get the height.
+- Follow/close rules: switching tabs (or opening a new active tab) keeps the dock open and
+  re-attaches it to the new active tab's host (`sync_files_dock_host` from `activate_existing`,
+  `push_tab`, `push_live_tab`, `close_tab`) by resetting to the blank state and connecting
+  lazily; with no tab or host left it closes. Locking (demo or live `live_enter_locked`) and
+  closing the last tab reset `files_dock`, and onboarding/unlock start closed. Demo mode docks
+  the in-memory sample trees the same way; demo transfers keep ticking via
+  `files_panel_open()`.
+- Row drags stay rect-based, so they work unchanged in the stacked dock
+  (`row_drag_env().view_is_sftp` now means `files_panel_open()`), and the remote pane keeps its
+  OS drop target (`sftp-drop-hint`, upload / folder toast) in both layouts.
 
 ## 6. Live Import / Export, OpenSSH, key files (`live_ie.rs`, `ui/ie.rs`, `ui/keys.rs`)
 
@@ -299,14 +352,14 @@ target unmounts).
   - `DropTarget::Import`: first existing regular file whose name ends with `.json` or `.rustyterm`
     (case-insensitive; `.plain.json` included) → `Import { path }`; else `Ignored` (no toast).
 - **Targets**:
-  - *Remote SFTP pane* (`file_pane(Side::Remote)` in live mode): 2px accent outline (constant 2px
-    border, transparent when idle, so no layout shift) + pinned hint `sftp-drop-hint` "Drop to
-    upload to <remote dir>" while `DropHover::Sftp`. Drop → `live_drop_sftp`: toast
-    `"Folder transfer isn't supported yet."` when folders were skipped, then
-    `live_sftp_upload_paths(files)` (normal queue, `.part` filter, Replace bar for existing remote
-    names). The SFTP blank state (`sftp-blank`) is also a target: dropping there shows
-    `"Connect SFTP before dropping files to upload."`. The local pane is not a target (falls
-    through to the window fallback).
+  - *Remote SFTP pane* (`file_pane(Side::Remote)` in live mode): pinned accent outline
+    (`sftp-pane-outline-remote`, out of flow so the list never shifts) + pinned hint
+    `sftp-drop-hint` "Drop to upload to <remote dir>" while `DropHover::Sftp`. Drop →
+    `live_drop_sftp`: toast `"Folder transfer isn't supported yet."` when folders were skipped,
+    then `live_sftp_upload_paths(files)` (normal queue, `.part` filter, Replace bar for existing
+    remote names). The SFTP blank state (`sftp-blank`) is also a target: dropping there shows
+    `"Connect SFTP before dropping files to upload."`. The local pane is not an OS-drop target
+    (falls through to the window fallback).
   - *Terminal pane* (`terminal_drop_wrap` for every live tab, single and split): pinned 3px accent
     line at the pane bottom (`term-drop-line-<tab>`) + hint pill `term-drop-hint-<tab>` "Drop to
     insert paths" while `DropHover::Terminal(tab)`. Drop → `live_drop_terminal`: connected →
@@ -326,6 +379,62 @@ target unmounts).
   disconnected terminal pane, the window fallback (real plain export → Preview) and demo mode
   ignoring drops.
 
+### 8.1 In-app Files row drag & drop (Local ⇄ Remote panes)
+
+Pointer drags inside the Files view, separate from OS file drops (`El::on_drag`, never
+`on_drop_files`), live mode only:
+
+- **Model** (`live_dnd.rs`): `RowDrag { source, name, is_dir, pointer }` in `LiveUi::row_drag`;
+  pane window rects come from `on_layout_tx` on each live pane wrapper
+  (`LiveUi::sftp_rects`, stored only when they actually change — the wrapper sits outside the
+  scrolling file list, so normal scrolling never reports). Pure helpers:
+  `row_drag_past_slop` (mouse: Rune's 4 pt per-axis `CLICK_SLOP`; touch: 8 pt Euclidean),
+  `rect_contains`, `row_drag_target(source, pointer, local, remote)` (opposite pane only),
+  `row_drag_gate(RowDragEnv)` and `classify_row_drag_release(...) -> Option<RowDrop>`.
+- **Gate** (`RowDragEnv`): live, `Unlocked`, `Overlay::None`, SFTP `Connected`, the Files panel
+  on screen (`files_panel_open()`: full-window view, dock or narrow-window fallback), and no
+  inline New folder / Rename bar open. Rows only get the `on_drag` handler when the gate passes
+  at render time, and the Move/Up handler re-checks it (clearing the drag when it fails).
+- **Gesture** (`AppState::live_row_drag`, one handler per row):
+  - `Down`: nothing (a plain press stays a click);
+  - `Move`: ignored below Rune's click slop (so clicks and double-clicks keep working); on the
+    first Move past the slop the drag starts — the row is selected like a file manager
+    (`local_sel`/`remote_sel`) and `row_drag` is set. Later Moves only update `pointer`.
+    Rune's press state latches `moved` past the same slop, so releasing a drag never also fires
+    the row's `on_press` (no accidental navigation/selection click);
+  - `Up`: `Drag::cancelled()` (Escape, focus loss, pointer cancels) clears silently; otherwise
+    `classify_row_drag_release` tests the pointer against the opposite pane's window rect.
+    `RowDrop::Upload` → `live_row_drop_upload` (skips folders with the folder toast, then
+    `live_sftp_upload_paths([local_full_path/name])`); `RowDrop::Download` →
+    `live_row_drop_download` (folders toast, then `live_sftp_download_names(&[name])`).
+- **Upload / download flows**: upload reuses `live_sftp_upload_paths` (queue, `.part`, Replace
+  bar for existing remote names, cancel). Download now goes through
+  `live_sftp_download_names(&[String])` (shared with the toolbar Download button):
+  non-conflicting files start immediately via `sftp_download`; existing local files raise one
+  `Replace & download` bar whose `ReplaceSource::Download { remotes: Vec<String> }` covers all
+  conflicting names; nothing starts before confirming. (The Files view has single selection
+  state, so a drag transfers the dragged row; the upload/download helpers accept several names
+  for a future multi-selection.)
+- **Feedback** (live only):
+  - dragged row: raised fill + accent border while it is the drag source;
+  - floating chip `sftp-row-drag-chip` (`ui/shell.rs::row_drag_chip`, rendered by `view()`):
+    file/folder icon + entry name, pinned 14/16 pt below-right of the pointer, visual only,
+    hidden while locked/overlay open;
+  - opposite pane while the pointer is inside its rect: pinned outline
+    `sftp-pane-outline-<side>` + hint `sftp-row-drop-hint` ("Drop to upload to <remote dir>" on
+    the Remote pane, "Drop to download to <local folder>" on the Local pane; the local label is
+    the breadcrumb root + relative path, never the OS username);
+  - the source pane and the outside show no highlight. State is separate from `drop_hover`, so
+    an in-app drag never shows the OS drop hint/`drop-import-overlay` and OS drops stay unchanged.
+- **Clearing**: Up, Escape/cancel, `live_cancel_row_drag()` on lock (`live_enter_locked` resets
+  `LiveUi`), closing the Files panel (`close_files_panel` / `leave_sftp`), attaching it to a
+  host (`enter_live_sftp`, `enter_live_sftp_panel`), the last tab closing, tab activation/close
+  (`activate_existing`, `close_tab`) and any non-connected `live_apply_sftp_view`
+  (disconnect/error). Same-pane drops and drops outside both panes are no-ops.
+- **Idle cost**: `on_drag` only runs while a pointer button is held; no timers, polling or
+  extra wakeups are added. The chip/outline move only with pointer Move events (one view pass
+  per input event, as any Rune handler).
+
 ## 9. Still demo-only / not wired
 
 | Area | State | Follow-up |
@@ -343,9 +452,21 @@ only in live mode so demo scenes stay pixel-identical).
 
 ## 10. Tests and evidence
 
-- Demo: 23 tests + 33 scenes. All 33 scene renders and 5 `min-*` renders are **pixel-identical**
-  to the previous evidence (SHA-256 compared before/after).
-- Live (`tests.rs::live`, **16 tests**), each against a temp `AppPaths::at(...)`, no OS dialogs and no external
+- Demo: 26 tests + 33 scenes. All 33 scene renders, 5 `min-*` renders and both tree dumps are
+  **byte-identical** to the previous evidence (SHA-256 compared before/after, including after
+  the Split menu / Files dock work: 40/40 files unchanged).
+- **Split menu and Files dock (demo, 3 runtime tests)**: Split menu with one tab shows "Split
+  terminal" disabled with "Open another host or tab first." (press does nothing, menu stays),
+  Escape and outside presses close it and a checked item stops the split; after opening a
+  second host from the sidebar, Split terminal routes typing to the right pane and closing the
+  pane ends the split; Dock Files from the menu docks beside the terminal (Remote stacked above
+  Local, terminal still typed into, demo transfer keeps ticking through `files_panel_open`),
+  shows as checked with the dock helper, hides again; Files button / Ctrl+Shift+S / Hide Files
+  toggle the same dock; locking clears the dock even with tabs kept; a 1000×700 runtime falls
+  back to the full-window Files view (helper says so, Back to terminal closes it); closing the
+  last tab closes the dock; terminal split + Files dock combine (split left of dock, stopping
+  the split keeps the dock).
+- Live (`tests.rs::live`, **20 tests**), each against a temp `AppPaths::at(...)`, no OS dialogs and no external
   network (the updater transport is a scripted `FakeHttp`: `Offline`, `RateLimited`, `Candidate`,
   `BadSignature`):
   1. onboarding 10-char policy + background vault creation;
@@ -394,7 +515,35 @@ only in live mode so demo scenes stay pixel-identical).
       outline state, leave clears, local pane not a target, folder drop → folder toast, blank state
       drop → connect toast, disconnected terminal hover line + hint → connect toast (no wizard),
       sidebar non-export ignored, export hover → `drop-import-overlay` + drop → live Import wizard
-      reaches Preview with the file name, demo mode ignores drops.
+      reaches Preview with the file name, demo mode ignores drops;
+  17. **row drag classification** (pure): mouse slop boundary (4 pt per axis) vs touch (8 pt),
+      rect containment (half-open edges, zero-size), target only on the opposite pane, Local→Remote
+      = Upload / Remote→Local = Download (files and folders), same-pane and outside → `None`,
+      gates (demo, locked, onboarding, overlay, disconnected, not the Files view, inline edit);
+  18. **row drag headless** (`Runtime::pointer_down` / `pointer_move` / `pointer_up` / `key(Escape)`
+      on the real SFTP view with a synthetic connected remote view and a real temp local folder):
+      press and sub-slop jitter do not start a drag; past the slop the drag starts, selects the
+      row and shows `sftp-row-drag-chip`; hover over the opposite pane shows
+      `sftp-pane-outline-*` + `sftp-row-drop-hint` on that pane only, never `drop_hover` /
+      `drop-import-overlay`; release on the Remote pane reaches the upload flow (`live_sftp_upload_paths`),
+      release on the Local pane reaches the download flow (`live_sftp_download_names`); existing
+      remote/local names raise the Replace bar (`ReplaceSource::Upload` / `Download { remotes }`)
+      with nothing started before confirming; folders show the folder toast both ways and raise no
+      prompt; same-pane and status-bar drops are no-ops; Escape cancels and the release does
+      nothing; plain click still selects; inline New folder bar disables row drags; an SFTP
+      disconnect clears an active drag and the chip.
+  19. **Files dock (live runtime)**: two host tabs, Files button opens the dock (`files-dock`,
+      compact `Files` header with `files-dock-close`, no `sftp-back`, terminal still rendered);
+      attaches to the active tab's host (blank state + Connect SFTP on loopback refusal);
+      switching tabs keeps the dock open and re-attaches to the new active host; a synthetic
+      connected view + temp local folder show Remote stacked above Local with both layout rects
+      reported; row drag Local → Remote inside the dock outlines the remote pane, shows the
+      hint/chip and reaches the upload flow; OS folder drop on the docked remote pane shows the
+      hint and folder toast; closing tabs keeps the dock until the last one, which closes it.
+  20. **Files dock narrow fallback (live runtime at 1000×700)**: Ctrl+Shift+S opens the panel as
+      the full-window Files view (`sftp-view`, `sftp-back`, no `files-dock`, terminal hidden),
+      attaches to the active host, shows the blank state + Connect SFTP, and Back to terminal
+      returns to the terminal.
 - Manual live E2E evidence (temp vault + `seed_dev_vault` + `dev_server` example on 127.0.0.1:2222,
   `--script … --realtime --snap … --at mark:…`, never the real vault):
   - `live-onboarding.png` (fresh temp data dir), `live-locked.png` (seeded temp vault);
@@ -402,9 +551,30 @@ only in live mode so demo scenes stay pixel-identical).
     tab waiting);
   - `live-session.png` + `live-smoke-script.json` (trust → connect → typed `echo live-hello`);
   - `live-sftp.png` + `live-sftp-script.json` (trust → Files → real SFTP panel);
+  - `live-files-dock.png` + `live-files-dock-script.json` (trust → Files → the same real SFTP
+    session docked beside the live terminal: compact Files header, two-row toolbar with the
+    live Upload files… / Local folder… pickers, Remote and Local panes stacked, connected
+    `dev@127.0.0.1:2222`, 51 × 34 terminal resized to the dock-reduced region, synthetic
+    `USERPROFILE` home so the Local pane lists only synthetic names);
   - `live-settings-updates.png` + `live-settings-updates-script.json` (unlock → Settings → wheel
     down to the live **Updates** section: current version, "Not checked yet" status with
-    `Check for updates`, both toggles, footnote, About below).
+    `Check for updates`, both toggles, footnote, About below);
+  - `live-row-drag.png` + `live-row-drag-script.json` (real dev-server SFTP on 127.0.0.1:2222:
+    unlock → connect → TOFU trust → Files → scripted pointer drag `drag key=… to=… dur=2` of the
+    local row `release-notes.txt` toward the Remote pane, snapped mid-drag at mark `drag`:
+    marked source row, remote pane outline, opaque "Drop to upload to /" hint, floating chip);
+  - `live-row-drag-download.png` + `live-row-drag-download-script.json` (same harness dragging
+    the remote `README.txt` row toward the Local pane: "Drop to download to Home" hint, local
+    pane outline, chip);
+  - `live-row-drag-upload-done.png` + `live-row-drag-upload-done-script.json` (the same drag
+    released over the Remote pane, captured after completion: remote pane now lists
+    `release-notes.txt`, transfer queue shows `Upload → /release-notes.txt` Done, toasts
+    "Uploading …" / "Uploaded “release-notes.txt”"). The matching download-completion run
+    likewise showed `Downloaded “README.txt”`, `README.txt` re-listed in the local pane and
+    `Download → …` Done; that capture was not kept because the transfer row prints the full
+    local path (including the OS username), while the kept captures only show synthetic names.
+    All row-drag captures used a synthetic `USERPROFILE` and re-seeded temp vaults, with
+    `updater-state.json` pre-seeded to throttle the update check.
   - **No staged-update screenshot**: no signed release exists offline, and a `Ready` phase cannot
     be staged without the release signing key, so the strip / `Ready` / `Available` /
     `ManualDownload` / `Error` states and the restart confirmation are covered by the runtime
@@ -437,3 +607,92 @@ only in live mode so demo scenes stay pixel-identical).
   the saved Windows unlock still works.
 - Staged update files (`<exe>.new`, `.meta`, `.old`) live next to the executable, never in the
   data folder; the only updater file in the data folder is `updater-state.json`.
+- Split options: the toolbar Split button opens an anchored `role="menu"` popover
+  (`Overlay::SplitMenu`); the Files dock reads the workspace width from `cx.window_width()` on
+  the first pass (Rune's documented responsive-layout read) instead of an `El::on_layout_tx`
+  tracking field, so scene renders and `--tree` dumps (including the frame-0 `animating` flag)
+  stay byte-identical and resizing re-renders exactly when the breakpoint matters. The dock
+  width `(width * 0.42).clamp(480, 600)` was chosen so the live two-row toolbar's first row
+  (Upload, Download, Upload files…, Local folder…, ~461 pt) fits at the 1100 pt breakpoint.
+- In-app row drags (Rune `El::on_drag`): Rune delivers a `Phase::Move` for every pointer move
+  while pressed (no built-in threshold on delivery; its 4 pt `CLICK_SLOP` only gates whether the
+  release also fires `on_press`), so the handler applies the matching slop itself before starting
+  a drag. Pointer capture keeps Move/Up on the pressed row, so the hovered pane is derived from
+  the drag pointer vs the panes' `on_layout_tx` window rects rather than from hover events.
+  `Drag::cancelled()` covers Escape, focus loss and `cancel_pointer`. Headless runs replay the
+  whole gesture with `Runtime::pointer_down/move/up` and scripted `"type": "drag", "key", "to",
+  "dur"` events; the live evidence captures are real `--realtime` script runs against the
+  dev-server example, snapped mid-drag at a mark. Not covered: an interactive human mouse drag on
+  a native window (equivalent Rune input path, but not hand-tested) and real transfers in the
+  headless tests (no SFTP server in-process; the tests assert the flow reaches
+  `sftp_upload`/`sftp_download` and the Replace prompts, and the live scripted captures use the
+  dev-server example).
+
+## 12. Memory knobs (RAM)
+
+- **Rune feature set** (`apps/desktop/Cargo.toml`): `default-features = false` with only
+  `native-file-dialog` (implies `desktop-shell` -> `uber-shaders`, `animated-icons`/`icons`,
+  `app-drag`, `css-grid`, `terminal-grid`, `memory-inspect`), `devtools` (implies `headless`,
+  `json`, `uber-shaders`; debug-only `--scene`/`--snap`/`--tree`/`--script` and the
+  `headless_runtime` tests), `text-edit` (implies `text-selection`), `accessibility`
+  (`a11y-tree`), `png` (`set_app_icon`) and `aat`, `autohint`, `tt-hinting` (text hinting;
+  without these three every scene snapshot changes glyph rasterization). Omitted defaults
+  RustyTerm never uses: `media` (`rune-media-av`/`rune-media-surface`), `embedded-fonts`
+  (bundled Inter/IBM Plex; the app registers Montserrat + JetBrains Mono), `layer-effects`,
+  `retained-paint`, `partial-damage`, `spellcheck`/`hunspell`, `virtual-list`, `svg`/
+  `svg-raster` and the JPEG/GIF/WebP/BMP/ICO/animated/ICC/PDF codecs, `cpu-boot`, plus the
+  non-Windows backends. `Cargo.lock` drops the ten crates those features pulled in (no new
+  dependencies).
+- **GPU-first startup**: `main.rs` runs `App::new(spec()).cpu_first(CpuFirst::Off).run()` and
+  `cpu-boot` is not compiled in, so windows open directly on the GPU instead of painting
+  CPU-first startup frames and handing over (headless `--snap`/`--tree` already render on the
+  GPU). With `cpu-boot` absent, `RUNE_CPU_FIRST` cannot re-enable the CPU painter.
+- **Dev/test profile**: root `Cargo.toml` sets `[profile.dev.package."*"] opt-level = 2` so
+  Rune and the other dependencies are optimized in debug/test builds while the `rustyterm` crate
+  stays at opt-level 0 (incremental rebuilds stay ~10 s once dependencies are built). This
+  lowers debug working set/peak by ~25 % and makes `cargo test -p rustyterm` ~10× faster;
+  the first full dependency build takes ~10 min.
+- The remaining resident memory is dominated by Rune's Dx12 GPU stack (device, swapchain,
+  pipelines, vendor driver) and cannot be reduced from app code; see the task report for the
+  measured baseline/after numbers and the reusable `perf-ram\measure-ram.ps1` harness.
+
+## 13. UI fluidity (PERF-02)
+
+The view function still owns the whole tree (no domain state is cached in Rune), so the
+per-frame work that remains is Element-building, text shaping and layout. The measured wins kept:
+
+- **Icon geometry cache** (`icons.rs`): `Shape::stroke_svg`/`fill_svg` parse and tessellate the
+  SVG path on every call; `icon()` now keeps the finished `Shape` in a UI-thread map keyed by
+  icon kind, stroke-width bucket and RGBA bits, so repeats are a `Shape` clone. Geometry and
+  paint are identical (40/40 evidence files unchanged; headless first-frame CPU on the palette,
+  split and sftp tree scenes dropped from 36-44 ms to 24-29 ms, while light/host-editor were
+  within noise).
+- **Live terminal grid memo** (`ui/terminal_view.rs`): the grid is wrapped in
+  `rune::memo("term-lines-{tab}")` (the column's own element key, so `--tree` and accessibility
+  paths are unchanged) with a version over every row's text/style, cursor, focus, font size and
+  palette. Unrelated rebuilds (palette typing, toasts, settings) reuse the shaped rows; any
+  output, scrollback or cursor change, focus switch or font-size change rebuilds the grid, and
+  hidden/background tabs refresh when rendered. The snapshot is borrowed from
+  `LiveTab::snapshot` (`Arc<TerminalSnapshot>`) instead of cloned.
+- **Palette cache + row memo** (`state.rs`, `ui/palette.rs`): `palette_results()` returns
+  `Rc<Vec<PaletteItem>>` cached in `PaletteState` and keyed by a fingerprint of the query, demo
+  vs live backend, hosts, groups and snippets, so data edits, lock/unlock and query changes
+  invalidate automatically (host/snippet/group/live-flag inputs). Rows are `rune::memo`ed under
+  their own `pal-item-{i}` keys on selection, kind, icon, hint, title/detail and theme.
+- **Sidebar host rows and tab chips** (`ui/shell.rs`): `rune::memo`ed under their own
+  `host-row-{label}` / `tab-wrap-{id}` keys on every input they paint or capture (identity,
+  label/target, connection/focus/favorite state, active/split state, theme). Keys, focus,
+  tooltips and accessibility paths are identical to the unmemoised rows.
+- **Layout handler + pane events** (`live.rs`, `ui/terminal_view.rs`): `live_terminal_layout`
+  returns whether cols/rows changed; `on_layout_tx` calls `tx.live_only()` when they did not, so
+  window/dock resizes inside one cell grid no longer commit a rebuild. `live_poll` collapses
+  repeated `PaneActivity` hints per pane (one fresh snapshot per poll) and
+  `live_handle_pane_activity` returns `false` when the snapshot and status are unchanged.
+- **Rejected**: `[profile.dev] opt-level = 1` for workspace crates (debug typing CPU did not
+  improve and the app rebuild grew from ~47 s to ~75 s); `poll`/idle wake logic was already clean
+  (0-0.016 s CPU per 10 s idle) and was left unchanged.
+- Tests: `palette_results_cache_reuses_rows_and_invalidates_on_every_input`,
+  `terminal_layout_reports_only_actual_grid_changes`, `poll_dedupes_pane_activity_hints_per_pane`
+  (49 tests total). Evidence: 33 scenes + 5 `min-*` renders + 2 trees remain byte-identical to
+  the pre-fluidity baseline; fluidity measurements use the temp `perf-ui\measure.ps1`,
+  `measure-keys.ps1`, `run-fluidity.ps1` harness (pre/post frozen binaries, medians of 3).

@@ -51,8 +51,8 @@ mod tests;
 mod theme;
 mod ui;
 
-use rune::{AppSpec, Cx, El, KeyEvent, Tx, Waker, col};
-use state::{AppMode, AppState, MainView, Overlay, ThemePref};
+use rune::{App, AppSpec, CpuFirst, Cx, El, KeyEvent, Tx, Waker, col};
+use state::{AppMode, AppState, Overlay, ThemePref};
 use theme::Palette;
 
 /// Root view for every mode: auth screens, workspace, drop/update layers, overlays, then toasts.
@@ -64,11 +64,14 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
         ThemePref::System => cx.system_dark(),
     };
     let t = Palette::new(dark);
+    // Logical workspace width from the first pass on: drives the Files dock breakpoint
+    // (side-by-side dock vs. full-window fallback) without a layout round trip.
+    let workspace_w = cx.window_width();
 
     let base = match s.mode {
         AppMode::Onboarding => ui::auth::onboarding_view(s, &t),
         AppMode::Locked => ui::auth::locked_view(s, &t),
-        AppMode::Unlocked => ui::shell::workspace_view(s, &t),
+        AppMode::Unlocked => ui::shell::workspace_view(s, &t, workspace_w),
     };
     let mut root = col()
         .key("app-root")
@@ -96,9 +99,14 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
     if let Some(layer) = ui::shell::update_restart_layer(s, &t) {
         root = root.child(layer);
     } else if s.mode == AppMode::Unlocked
-        && let Some(layer) = ui::overlays::overlay_view(s, &t)
+        && let Some(layer) = ui::overlays::overlay_view(s, &t, workspace_w)
     {
         root = root.child(layer);
+    }
+    // Above the workspace/overlays, below toasts: the chips that follow the pointer during
+    // in-app Files row drags (cleared on overlay open, so they never sit above a modal).
+    if let Some(chip) = ui::shell::row_drag_chip(s, &t) {
+        root = root.child(chip);
     }
     if let Some(layer) = ui::shell::toasts_layer(s, &t) {
         root = root.child(layer);
@@ -138,16 +146,10 @@ pub fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
         s.lock_vault(tx);
         return true;
     }
-    // Ctrl+Shift+S: toggle the Files (SFTP) panel for the focused host.
+    // Ctrl+Shift+S: toggle the Files (SFTP) panel for the active host (dock beside the terminal
+    // on wide windows, full-window on narrow ones).
     if ev.is_command('s') && ev.mods.shift && s.overlay == Overlay::None {
-        if s.view == MainView::Sftp {
-            s.leave_sftp();
-            if let Some(id) = s.focused_tab() {
-                tx.focus(format!("term-{id}"), false);
-            }
-        } else {
-            s.open_sftp_view();
-        }
+        s.toggle_files_panel(tx);
         return true;
     }
     false
@@ -214,8 +216,12 @@ fn main() {
     }
     // Windows opened after this call show the icon in the title bar, taskbar and Alt+Tab.
     // Headless runs (`--snap`, `--tree`) ignore it.
+    // Open the window directly on the GPU (`CpuFirst::Off`): the CPU-first startup painter is
+    // compiled out (no `cpu-boot` Rune feature) and this keeps GPU-first explicit. It avoids
+    // the CPU-first frame buffers and the resident memory they keep in release (see
+    // INTEGRATION.md §12); headless `--snap`/`--tree` already render on the GPU.
     let _ = rune::set_app_icon(ICON_PNG);
-    rune::run(spec());
+    App::new(spec()).cpu_first(CpuFirst::Off).run();
 }
 
 /// Startup self-replace: best-effort, never blocks or fails startup. Ignores `NoPending` and

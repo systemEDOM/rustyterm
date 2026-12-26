@@ -5,7 +5,9 @@
 //! highlighted row is exposed as the listbox's active descendant, and Enter either runs an action,
 //! opens a host, or starts a one-off session.
 
-use rune::{Color, El, Key, KeyEvent, ScrollSpec, TextStyle, Tx, col, el, row, text, text_input};
+use rune::{
+    Color, El, Key, KeyEvent, ScrollSpec, TextStyle, Tx, col, el, memo, row, text, text_input,
+};
 
 use crate::icons::{Icon, icon};
 use crate::state::{AppState, PaletteItem, PaletteKind};
@@ -34,7 +36,6 @@ fn item_for(t: &Palette, item: &PaletteItem, i: usize, selected: bool) -> El {
     }
 
     row()
-        .key(format!("pal-item-{i}"))
         .role("option")
         .label(format!("{} — {}", item.title, item.detail))
         .a11y_selected(selected)
@@ -196,7 +197,30 @@ pub fn palette_overlay(s: &AppState, t: &Palette) -> El {
         );
     } else {
         for (i, item) in results.iter().enumerate() {
-            list = list.child(item_for(t, item, i, i == selected));
+            let selected_row = i == selected;
+            // Reuse unchanged rows when only the highlighted index or footer changes; every input
+            // the row paints (or its press handler captures) is in the version.
+            let kind = match &item.kind {
+                PaletteKind::QuickConnect { .. } => 0u8,
+                PaletteKind::Host(_) => 1,
+                PaletteKind::Snippet(_) => 2,
+                PaletteKind::Action(_) => 3,
+            };
+            let version = (
+                selected_row,
+                kind,
+                item.icon as u8,
+                item.hint,
+                item.title.as_str(),
+                item.detail.as_str(),
+                t.dark,
+            );
+            // The memo key is the row's own `pal-item-{i}` key (the builder omits it), so keys,
+            // active-descendant references and accessibility paths are identical to an
+            // unmemoised row.
+            list = list.child(memo(format!("pal-item-{i}"), version, || {
+                item_for(t, item, i, selected_row)
+            }));
         }
     }
 

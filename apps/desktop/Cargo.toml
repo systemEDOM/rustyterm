@@ -21,7 +21,24 @@ rustyterm-updater = { workspace = true }
 uuid = { workspace = true }
 # `native-file-dialog` enables Win32 IFileDialog / IFileOpenDialog behind `tx.open_file`,
 # `tx.open_files`, `tx.save_file` and `tx.open_folder` (live import/export, key files, SFTP).
-rune = { git = "https://github.com/anomalyco/rune", rev = "fe9b5cfd5409a32d66958d3ecad4645197ae2c75", features = ["native-file-dialog"] }
+#
+# Rune is pinned to a full rev (ADR-0002/0007) with `default-features = false`: RustyTerm never
+# uses Rune's media playback (rune-media-av/media-surface), embedded Inter/IBM Plex fallback
+# fonts (it bundles its own Montserrat + JetBrains Mono), layer effects/backdrop blur,
+# retained/partial-damage paint caches, spellcheck, virtual lists, SVG/JPEG/GIF/WebP/ICO/BMP
+# codecs, emoji/animated images or the CPU-first startup rasterizer (`cpu-boot`). Kept:
+# * `native-file-dialog`: file pickers; implies `desktop-shell` (and `uber-shaders`,
+#   `animated-icons`/`icons`, `app-drag`, `css-grid`, `terminal-grid`, `memory-inspect`).
+# * `devtools`: parsed only in debug builds (`--scene`, `--snap`, `--tree`, `--script`) and
+#   backs the headless runtime used by the UI tests; implies `headless`, `json`,
+#   `static-html-snapshot` and `uber-shaders`. Release builds stay the normal desktop app.
+# * `text-edit`: TextEdit fields (also enables `text-selection`); `accessibility`: platform
+#   accessibility tree (`a11y-tree`); `png`: the 256 px app icon (`set_app_icon`).
+# * `aat`, `autohint`, `tt-hinting`: the text stack's glyph hinting/shaping; without them
+#   snapshots render different text (all 33 scene PNGs change).
+# Omitting `cpu-boot` makes Rune open windows GPU-first instead of painting CPU-first startup
+# frames and handing over to the GPU; `main.rs` also passes `CpuFirst::Off` explicitly.
+rune = { git = "https://github.com/anomalyco/rune", rev = "fe9b5cfd5409a32d66958d3ecad4645197ae2c75", default-features = false, features = ["native-file-dialog", "devtools", "text-edit", "accessibility", "png", "aat", "autohint", "tt-hinting"] }
 
 [lints]
 workspace = true
