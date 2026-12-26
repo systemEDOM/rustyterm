@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a security vulnerability
+    url: https://github.com/systemEDOM/rustyterm/security/advisories/new
+    about: Report vulnerabilities privately through GitHub Security Advisories. Do not open a public issue, and never include real credentials, keys, vaults or exports.
+  - name: Design docs and scope (PRD, architecture, security)
+    url: https://github.com/systemEDOM/rustyterm/blob/main/docs/PRD.md
+    about: Check what RustyTerm is meant to do (and what it deliberately will not do) before filing a feature request.
+  - name: Setup, gates and contribution workflow
+    url: https://github.com/systemEDOM/rustyterm/blob/main/CONTRIBUTING.md
+    about: How to build locally, run the gates, and open a PR (including the AI-assisted contribution policy).

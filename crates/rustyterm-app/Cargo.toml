@@ -1,0 +1,30 @@
+[package]
+name = "rustyterm-app"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+description = "UI-agnostic application services and state for RustyTerm"
+publish = false
+
+[dependencies]
+rustyterm-core = { workspace = true }
+rustyterm-vault = { workspace = true }
+rustyterm-terminal = { workspace = true }
+rustyterm-ssh = { workspace = true }
+serde.workspace = true
+serde_json.workspace = true
+uuid.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+tokio.workspace = true
+secrecy.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+rustyterm-ssh = { workspace = true, features = ["testing"] }
+
+[lints]
+workspace = true

@@ -1,0 +1,38 @@
+[package]
+name = "rustyterm-vault"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+description = "Encrypted local vault, SQLite persistence and import/export for RustyTerm"
+publish = false
+
+[dependencies]
+rustyterm-core = { workspace = true }
+serde.workspace = true
+serde_json.workspace = true
+uuid.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+secrecy.workspace = true
+zeroize.workspace = true
+base64.workspace = true
+# OS CSPRNG for salts, keys and nonces (security.md §5.1).
+rand.workspace = true
+# `ssh-key` 0.7 expects `rand_core` 0.10 for key generation.
+rand10 = { package = "rand", version = "0.10" }
+rusqlite = { version = "0.43", features = ["bundled"] }
+rusqlite_migration = "2.9"
+argon2 = { version = "0.6", features = ["zeroize"] }
+chacha20poly1305 = { version = "0.11", features = ["zeroize"] }
+ssh-key = { version = "0.7", features = ["ed25519", "encryption"] }
+keyring = "4.2"
+
+[dev-dependencies]
+tempfile.workspace = true
+proptest.workspace = true
+
+[lints]
+workspace = true

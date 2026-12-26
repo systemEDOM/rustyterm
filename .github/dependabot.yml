@@ -1,0 +1,47 @@
+version: 2
+
+updates:
+  # Rust dependencies from crates.io. Grouped into one PR per week so review
+  # stays practical; security advisories are reported separately by the
+  # scheduled Security workflow.
+  #
+  # Note: the Rune UI dependency is pinned to a git revision in Cargo.toml and
+  # is NOT updated by Dependabot. Bump it only in a dedicated PR following
+  # .opencode/skills/rustyterm-rune/SKILL.md and ADR-0007.
+  - package-ecosystem: cargo
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: "05:00"
+      timezone: Etc/UTC
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "chore"
+    groups:
+      cargo-minor-patch:
+        patterns:
+          - "*"
+        update-types:
+          - minor
+          - patch
+
+  # GitHub Actions used by ci.yml and security.yml. Pinned by major tag today;
+  # moving to commit SHAs is a tracked supply-chain follow-up.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: "05:00"
+      timezone: Etc/UTC
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "chore"
+    groups:
+      actions-minor-patch:
+        patterns:
+          - "*"
+        update-types:
+          - minor
+          - patch

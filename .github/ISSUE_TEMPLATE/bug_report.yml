@@ -1,0 +1,78 @@
+name: Bug report
+description: Something does not work as expected.
+title: "bug: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting a bug. Please **do not include real credentials, private keys, vault files, exports or unredacted host details**. Use synthetic data and redact logs/screenshots.
+
+        Security vulnerabilities must **not** be reported here. Follow [SECURITY.md](https://github.com/systemEDOM/rustyterm/blob/main/SECURITY.md) and use private vulnerability reporting.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: What did you do, what did you expect, and what happened instead?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. ...
+        2. ...
+        3. ...
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: RustyTerm version or commit
+      description: Release tag or `main` at a commit hash. The project is pre-release; commit hash is usually the most useful.
+      placeholder: main @ abc1234
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Environment
+      description: Windows version, Rust toolchain (MSVC or GNU, version from `rustc --version`), how you ran the app (`cargo run -p rustyterm` or a build), and terminal type if relevant.
+      placeholder: Windows 11 24H2, rustc 1.101.0 (GNU), cargo run -p rustyterm
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs or screenshots (redacted)
+      description: Paste only what helps. Remove secrets, hostnames, usernames, tokens and personal paths.
+      render: text
+    validations:
+      required: false
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Vault / unlock / keys
+        - Hosts, groups and snippets
+        - Terminal
+        - SSH connection / host keys / jump hosts
+        - SFTP
+        - Port forwarding
+        - Import / export
+        - Desktop UI
+        - Build, tooling or docs
+        - Not sure
+    validations:
+      required: false
+  - type: checkboxes
+    id: hygiene
+    attributes:
+      label: Before submitting
+      options:
+        - label: I removed real credentials, keys, vault files, exports and sensitive host details from this report.
+          required: true
+        - label: This is not a security vulnerability (those go through SECURITY.md).
+          required: true

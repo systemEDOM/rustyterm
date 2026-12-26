@@ -1,0 +1,66 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/rustyterm-core",
+    "crates/rustyterm-vault",
+    "crates/rustyterm-terminal",
+    "crates/rustyterm-ssh",
+    "crates/rustyterm-app",
+    "crates/rustyterm-updater",
+    "apps/desktop",
+]
+default-members = [
+    "crates/rustyterm-core",
+    "crates/rustyterm-vault",
+    "crates/rustyterm-terminal",
+    "crates/rustyterm-ssh",
+    "crates/rustyterm-app",
+    "crates/rustyterm-updater",
+]
+
+[workspace.package]
+version = "0.2.0"
+edition = "2024"
+rust-version = "1.101"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/systemEDOM/rustyterm"
+authors = ["RustyTerm contributors"]
+
+[workspace.dependencies]
+rustyterm-core = { path = "crates/rustyterm-core" }
+rustyterm-vault = { path = "crates/rustyterm-vault" }
+rustyterm-terminal = { path = "crates/rustyterm-terminal" }
+rustyterm-ssh = { path = "crates/rustyterm-ssh" }
+rustyterm-app = { path = "crates/rustyterm-app" }
+rustyterm-updater = { path = "crates/rustyterm-updater" }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+sha2 = "0.11.3"
+ed25519-dalek = "3.0.0"
+uuid = { version = "1.18", features = ["v4", "v7", "serde"] }
+thiserror = "2.0.24"
+tracing = "0.1.45"
+tokio = { version = "1.55", features = ["rt-multi-thread", "macros", "net", "sync", "time", "io-util"] }
+secrecy = "0.10.3"
+zeroize = { version = "1.9", features = ["derive"] }
+base64 = "0.22"
+rand = "0.9"
+tempfile = "3.27"
+proptest = "1.12"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+# Correctness and standard lints are enforced with `-D warnings`.
+# Stylistic `pedantic` lints are intentionally not enabled workspace-wide:
+# they produced dozens of no-behavior-change rewrites without improving safety.
+all = { level = "warn", priority = -1 }
+
+[profile.release]
+# Thin LTO + 16 codegen units keeps release builds practical on a workstation
+# (Rune is a large workspace) while retaining cross-crate inlining.
+lto = "thin"
+codegen-units = 16
+strip = true
+panic = "abort"

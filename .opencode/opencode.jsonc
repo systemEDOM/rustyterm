@@ -1,0 +1,68 @@
+{
+  // RustyTerm repository guardrails for OpenCode (V2 config schema).
+  //
+  // `permissions` is a V2 ruleset: { action, resource, effect } entries are
+  // evaluated in order and the last matching entry wins. `*` in a resource
+  // matches any characters (including path separators), `?` matches one
+  // character, and a trailing " *" makes the argument part optional.
+  //
+  // These rules are best-effort friction, NOT a sandbox. They cannot stop a
+  // determined command; review commands and diffs yourself. The policy behind
+  // them lives in AGENTS.md and docs/security.md: humans merge to main, cut
+  // releases and sign off scope or security changes.
+  "$schema": "https://opencode.ai/config.json",
+  "permissions": [
+    // ---- Shell ---------------------------------------------------------
+    // Allowed by default so routine builds, tests and git work are not
+    // blocked (do not make the base rule "ask"). The rules after it deny
+    // operations that rewrite shared history, merge, publish releases, pipe
+    // downloaded content into a shell, or wipe a drive.
+    { "action": "shell", "resource": "*", "effect": "allow" },
+    { "action": "shell", "resource": "git push --force*", "effect": "deny" },
+    { "action": "shell", "resource": "git push -f *", "effect": "deny" },
+    { "action": "shell", "resource": "git push origin main*", "effect": "deny" },
+    { "action": "shell", "resource": "git push origin HEAD:main*", "effect": "deny" },
+    { "action": "shell", "resource": "git push * origin main*", "effect": "deny" },
+    { "action": "shell", "resource": "git push * origin HEAD:main*", "effect": "deny" },
+    { "action": "shell", "resource": "gh pr merge*", "effect": "deny" },
+    { "action": "shell", "resource": "gh release*", "effect": "deny" },
+    { "action": "shell", "resource": "curl * | *", "effect": "deny" },
+    { "action": "shell", "resource": "irm * | *", "effect": "deny" },
+    { "action": "shell", "resource": "iwr * | *", "effect": "deny" },
+    { "action": "shell", "resource": "iex *", "effect": "deny" },
+    { "action": "shell", "resource": "Invoke-Expression *", "effect": "deny" },
+    { "action": "shell", "resource": "Remove-Item -Recurse -Force C:*", "effect": "deny" },
+
+    // ---- Skills --------------------------------------------------------
+    // Deny every skill, then allow only the repo-owned skills and the vetted
+    // harness skills listed here. No marketplace skills, skills.sh or HTTP
+    // skill catalogs; repo skills must not fetch external instructions
+    // (AGENTS.md, ADR-0007).
+    { "action": "skill", "resource": "*", "effect": "deny" },
+    { "action": "skill", "resource": "rustyterm-qa", "effect": "allow" },
+    { "action": "skill", "resource": "rustyterm-rune", "effect": "allow" },
+    { "action": "skill", "resource": "rustyterm-vault-review", "effect": "allow" },
+    { "action": "skill", "resource": "opencode", "effect": "allow" },
+    { "action": "skill", "resource": "frontend-design", "effect": "allow" },
+    { "action": "skill", "resource": "verification-planning", "effect": "allow" },
+    { "action": "skill", "resource": "simplify", "effect": "allow" },
+    { "action": "skill", "resource": "worktrees", "effect": "allow" },
+
+    // ---- Read ----------------------------------------------------------
+    // Never read real SSH key material, dotenv files or the user's real
+    // vault under %LOCALAPPDATA%\RustyTerm. Paths are matched after
+    // normalizing `\` to `/`. `.env.example` is allowed again after the
+    // denies (last match wins). Only a leading `~`, `~/`, `$HOME` or
+    // `$HOME/` is expanded; `*/.ssh/*` covers absolute paths and the AppData
+    // rule is a best-effort substring match, not a guarantee.
+    { "action": "read", "resource": "*.env", "effect": "deny" },
+    { "action": "read", "resource": "*.env.*", "effect": "deny" },
+    { "action": "read", "resource": "~/.ssh/*", "effect": "deny" },
+    { "action": "read", "resource": "~/.ssh", "effect": "deny" },
+    { "action": "read", "resource": "*/.ssh/*", "effect": "deny" },
+    { "action": "read", "resource": "*/.ssh", "effect": "deny" },
+    { "action": "read", "resource": "*AppData/Local/RustyTerm/*", "effect": "deny" },
+    { "action": "read", "resource": "*AppData/Local/RustyTerm", "effect": "deny" },
+    { "action": "read", "resource": "*.env.example", "effect": "allow" }
+  ]
+}

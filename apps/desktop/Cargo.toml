@@ -1,0 +1,27 @@
+[package]
+name = "rustyterm"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+description = "RustyTerm - a local-first, open-source SSH workspace"
+publish = false
+
+[dependencies]
+rustyterm-core = { workspace = true }
+# Real application service layer (`AppService`): live mode runs every vault, terminal, SFTP,
+# forwarding and import/export command through it (see `apps/desktop/INTEGRATION.md`). The
+# in-memory demo backend stays for `RUSTYTERM_DEMO=1` / `--scene` snapshots and tests.
+rustyterm-app = { workspace = true }
+# Self-updater (check GitHub Releases, verify Ed25519 + SHA-256, stage next to the exe, apply on
+# restart). The desktop owns the settings, worker thread, state path and UI (live_updater.rs).
+rustyterm-updater = { workspace = true }
+uuid = { workspace = true }
+# `native-file-dialog` enables Win32 IFileDialog / IFileOpenDialog behind `tx.open_file`,
+# `tx.open_files`, `tx.save_file` and `tx.open_folder` (live import/export, key files, SFTP).
+rune = { git = "https://github.com/anomalyco/rune", rev = "fe9b5cfd5409a32d66958d3ecad4645197ae2c75", features = ["native-file-dialog"] }
+
+[lints]
+workspace = true

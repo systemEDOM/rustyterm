@@ -1,0 +1,9 @@
+[net]
+git-fetch-with-cli = true
+
+[build]
+# Keep target dir shared across the workspace; agents should use `cargo check` first.
+incremental = true
+
+[alias]
+xt = "run --package xtask --"

@@ -1,0 +1,101 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+# Least privilege: CI only needs to read the repository.
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: 1
+
+jobs:
+  # Formatting, lints and supply-chain policy. Runs once on Linux.
+  lint:
+    name: lint (fmt, clippy, deny)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      # Third-party actions are pinned by major tag for now; moving to full
+      # commit SHAs is tracked as a supply-chain follow-up (ADR-0007).
+      - uses: actions/checkout@v4
+
+      - name: Install Rust 1.101.0 (rustfmt, clippy)
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.101.0
+          components: rustfmt, clippy
+
+      - uses: Swatinem/rust-cache@v2
+
+      # Rune is a GUI toolkit; clippy needs its system libraries available for
+      # build scripts and pkg-config lookups on Linux. Revisit when the Rune
+      # UI lands in apps/desktop.
+      - name: Install Linux desktop build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libxkbcommon0 libwayland-client0 libxkbcommon-dev libwayland-dev
+
+      - name: Install cargo-deny
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-deny
+
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+
+      - name: Clippy (warnings are errors)
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+      - name: License, source and advisory policy
+        run: cargo deny check
+
+  # Unit, integration and doc tests on Windows (MSVC) and Linux.
+  test:
+    name: test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Linux desktop build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libxkbcommon0 libwayland-client0 libxkbcommon-dev libwayland-dev
+
+      - name: Install Rust 1.101.0
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.101.0
+
+      - uses: Swatinem/rust-cache@v2
+
+      # Windows CI uses the MSVC toolchain (GitHub's windows-latest image has
+      # the C++ build tools and NASM). Local dev machines may use GNU; see
+      # CONTRIBUTING.md.
+      - name: Test workspace (all targets)
+        run: cargo test --workspace --all-targets --locked
+
+      # nextest does not run doctests; this covers them (cargo test --doc
+      # compiles the libraries normally and runs doc examples).
+      - name: Doc tests
+        run: cargo test --doc --workspace --locked
+
+      - name: Build desktop binary (Windows)
+        if: runner.os == 'Windows'
+        run: cargo build -p rustyterm --locked

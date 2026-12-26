@@ -1,0 +1,34 @@
+name: Security
+
+on:
+  schedule:
+    # Weekly, Monday 05:17 UTC. Also runnable by hand.
+    - cron: "17 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: security-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  advisories:
+    name: RustSec advisories (cargo-deny)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install cargo-deny
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-deny
+
+      # Uses the committed Cargo.lock and deny.toml. Fails on vulnerabilities
+      # and yanked crates; see deny.toml [advisories].
+      - name: Check advisories
+        run: cargo deny check advisories
+
+      # Optional local equivalent: `just audit` (cargo-audit, same RustSec DB).

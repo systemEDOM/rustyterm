@@ -1,0 +1,66 @@
+# cargo-deny configuration for RustyTerm (cargo-deny 0.22, v2 config layout).
+#
+# Policy: no vulnerable or yanked crates, permissive licenses only, crates.io
+# and the pinned Rune git repository only as sources. Changes to this file are
+# supply-chain policy changes and need review (see docs/security.md §12 and
+# AGENTS.md: no new dependencies without review).
+
+[advisories]
+# Vulnerabilities and yanked crates fail the check. Ignore entries must name a
+# RUSTSEC ID or crate and a reason, and need human approval with an expiry.
+ignore = []
+
+[licenses]
+# Anything not explicitly allowed below is denied, including unlicensed and
+# unknown-license crates. The list is intentionally limited to permissive
+# licenses (plus MPL-2.0 and the OFL font license for bundled fonts).
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Zlib",
+    "0BSD",
+    "BSL-1.0",
+    "CC0-1.0",
+    "Unicode-3.0",
+    "Unicode-DFS-2016",
+    "OFL-1.1",
+    "MPL-2.0",
+    "CDLA-Permissive-2.0",
+]
+confidence-threshold = 0.9
+exceptions = []
+
+[licenses.private]
+# Workspace crates are dual-licensed MIT OR Apache-2.0 like the project; they
+# are checked against the same allow list rather than ignored.
+ignore = false
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+# Workspace path dependencies are allowed for private crates (publish = false)
+# or when the path dependency carries a version; wildcard versions on external
+# crates are still denied. Workspace crates must be marked publish = false (or
+# declare a version on every path dependency) for this check to pass.
+allow-wildcard-paths = true
+highlight = "all"
+allow = []
+deny = []
+skip = []
+skip-tree = []
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+# The Rune UI toolkit is consumed as a pinned git revision (ADR-0002). It is
+# the only allowed git source; the revision pin lives in Cargo.toml and moves
+# only through a dedicated reviewed PR (see .opencode/skills/rustyterm-rune).
+# If Rune's crate metadata ever lacks a detectable license, add a reviewed
+# `[[licenses.clarify]]` entry for the exact crate and license files instead of
+# widening the allow list.
+allow-git = ["https://github.com/anomalyco/rune"]

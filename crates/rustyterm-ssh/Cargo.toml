@@ -1,0 +1,34 @@
+[package]
+name = "rustyterm-ssh"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+description = "SSH sessions, authentication, jump hosts, port forwarding and SFTP for RustyTerm"
+publish = false
+
+[features]
+# Reusable in-process SSH/SFTP test server (`rustyterm_ssh::testing`) for smoke tests.
+testing = []
+
+[dependencies]
+rustyterm-core = { workspace = true }
+thiserror.workspace = true
+tracing.workspace = true
+zeroize.workspace = true
+tokio = { workspace = true, features = ["fs"] }
+russh = { version = "0.67.1", default-features = false, features = ["ring", "flate2", "cipher-aes-gcm", "cipher-aes-ctr", "kex-dh", "kex-ecdh", "key-ecdsa", "key-rsa", "key-encryption"] }
+russh-sftp = "4.0"
+ssh-key = { version = "0.7", features = ["ed25519", "encryption"] }
+
+[dev-dependencies]
+# Enables `testing` for this crate's tests and examples only; the normal
+# library build keeps the feature off.
+rustyterm-ssh = { path = ".", features = ["testing"] }
+tempfile.workspace = true
+tokio = { version = "1.55", features = ["full"] }
+
+[lints]
+workspace = true

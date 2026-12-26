@@ -1,0 +1,63 @@
+name: Feature request
+description: Suggest a capability or an improvement within RustyTerm's scope.
+title: "feat: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        RustyTerm is local-first by design: no backend, accounts, cloud sync, telemetry, plugins or AI assistants, and no password recovery. Please check [docs/PRD.md](https://github.com/systemEDOM/rustyterm/blob/main/docs/PRD.md) §4.4 (permanently out of scope) and [PLAN.md](https://github.com/systemEDOM/rustyterm/blob/main/PLAN.md) before filing.
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: What are you trying to do, and what gets in the way today?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+      description: What should RustyTerm do? UI and behavior details help, but you do not need a full design.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+      description: Other ways to solve it, or what you do today.
+    validations:
+      required: false
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Vault / unlock / keys
+        - Hosts, groups and snippets
+        - Terminal
+        - SSH connection / host keys / jump hosts
+        - SFTP
+        - Port forwarding
+        - Import / export
+        - Desktop UI
+        - Build, tooling or docs
+        - Not sure
+    validations:
+      required: false
+  - type: checkboxes
+    id: scope
+    attributes:
+      label: Scope check
+      options:
+        - label: This fits the local-first non-goals (no backend, accounts, cloud sync, telemetry, plugins or password recovery).
+          required: true
+        - label: I checked PLAN.md and this is not already planned as part of v0.2.
+          required: false
+  - type: input
+    id: version
+    attributes:
+      label: RustyTerm version or commit (optional)
+      placeholder: main @ abc1234
+    validations:
+      required: false

@@ -1,0 +1,36 @@
+# Rust
+/target/
+**/*.rs.bk
+
+# Local vaults, exports, keys and logs: never commit real secrets
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite3
+*.rustyterm
+*.pem
+*.key
+*.ppk
+id_ed25519
+id_rsa
+*.log
+.env
+.env.*
+
+# Editors / OS
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+
+# Build / packaging output
+/dist/
+/release/
+/spikes/**/target/
+*.png
+!docs/assets/*.png
+!docs/design/*.png
+!branding/*.png
+!branding/**/*.png
+!apps/desktop/assets/**/*.png
