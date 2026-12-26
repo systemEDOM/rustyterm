@@ -78,8 +78,8 @@ case "$ARCH" in
 esac
 
 if [ "$SKIP_BUILD" -eq 0 ]; then
-  echo "Building release binary (thin LTO)..."
-  cargo build --release --locked -p rustyterm
+  echo "Building release binary (no devtools, size-optimized LTO)..."
+  cargo build --release --locked --no-default-features -p rustyterm
 fi
 
 BIN="target/release/rustyterm"

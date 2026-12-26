@@ -108,7 +108,20 @@ fn auth_left(s: &AppState, t: &Palette) -> El {
                 .w_full()
                 .items_center()
                 .gap(10.0)
-                .child(text("RustyTerm").font(ts::BRAND).color(t.term_white))
+                .child(
+                    // Masthead wordmark + "by OmSoft" credit, baseline-aligned and quieter.
+                    row()
+                        .key("auth-brand")
+                        .items_baseline()
+                        .gap(6.0)
+                        .child(text("RustyTerm").font(ts::BRAND).color(t.term_white))
+                        .child(
+                            text("by OmSoft")
+                                .key("auth-by-omsoft")
+                                .font(ts::LABEL)
+                                .color(t.term_dim),
+                        ),
+                )
                 .child(el().grow(1.0))
                 .child(
                     text(if s.is_live() {

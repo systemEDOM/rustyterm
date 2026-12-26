@@ -2066,6 +2066,43 @@ fn theme_preference_resolves_light_dark_and_system() {
     }
 }
 
+#[test]
+fn brand_credit_sits_with_the_wordmark_in_the_sidebar_and_auth_masthead() {
+    // Sidebar header: both themes paint the same brand-navy rail with the credit.
+    for scene in [scenes::workspace, scenes::light] {
+        let mut rt = runtime(scene);
+        rt.frame(DT);
+        assert!(
+            rt.find("sidebar-by-omsoft").is_some(),
+            "sidebar credit renders next to the wordmark"
+        );
+        let a11y = format!("{:?}", rt.accessibility_tree());
+        assert!(a11y.contains("RustyTerm"), "wordmark stays accessible");
+        assert!(
+            a11y.contains("by OmSoft"),
+            "credit is exposed as plain text, not hidden"
+        );
+    }
+    // The narrowest supported window still renders the header and the collapse button.
+    let mut rt = runtime_sized(scenes::workspace, (980.0, 640.0));
+    rt.frame(DT);
+    assert!(rt.find("sidebar-by-omsoft").is_some());
+    assert!(rt.find("collapse-sidebar").is_some());
+
+    // Auth masthead (shared by onboarding and the locked screen).
+    for scene in [scenes::onboarding, scenes::locked] {
+        let mut rt = runtime(scene);
+        rt.frame(DT);
+        assert!(
+            rt.find("auth-by-omsoft").is_some(),
+            "auth masthead credit renders"
+        );
+        let a11y = format!("{:?}", rt.accessibility_tree());
+        assert!(a11y.contains("RustyTerm"));
+        assert!(a11y.contains("by OmSoft"));
+    }
+}
+
 // =============================================================================================
 // Live mode: real AppService against a temporary data directory
 // =============================================================================================

@@ -53,9 +53,12 @@ before changing UI code.
   token starts in the spec. Render the sidebar subtree from `t.sidebar()` so
   no Noche/Día chrome token leaks onto the navy rail.
 - Fonts are bundled under `assets/fonts/` with their SIL OFL 1.1 license
-  texts: Montserrat (UI: 400/500/600/700/800) and JetBrains Mono (terminal and
-  code: 400/500/700). Rune resolves the typographic family (name ID 16), so the
-  five Montserrat files register as one family. Keep the OFL files next to the
+  texts: Montserrat (UI: 400/500/600/700) and JetBrains Mono (terminal and
+  code: 400/500/700). The bundled TTFs are glyph subsets (unmodified upstream
+  copies stay in `branding/fonts/`) with outlines, hinting, layout and name
+  records preserved; ExtraBold (800) is not bundled because the app never
+  requests it. Rune resolves the typographic family (name ID 16), so the four
+  Montserrat files register as one family. Keep the OFL files next to the
   fonts, and do not add a font without checking its license against `deny.toml`
   and updating the docs/notices.
 - The brand mark is painted by `icons::brand_mark` from the vector geometry in
@@ -95,6 +98,11 @@ before changing UI code.
 
 ## Headless verification
 
+- Release packaging builds with `--no-default-features` (no Rune `devtools`) and renders
+  CPU-only (`CpuFirst::Only`) to avoid the D3D12 GPU stack; debug builds/tests keep the
+  default `devtools` feature and stay GPU-first (`CpuFirst::Off`) so headless snapshots and
+  trees are unchanged. `RUNE_CPU_FIRST=off|only` overrides at runtime for A/B runs. Font TTF
+  files are glyph subsets with name IDs/hinting preserved; keep `branding/fonts` upstream.
 - Headless modes `--snap <path>`, `--tree` and scripted input must drive the
   same UI code paths as interactive use, with stable output across two
   consecutive runs (ADR-0002 G6; details in `docs/ui-spec.md`).

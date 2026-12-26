@@ -6,6 +6,7 @@ Deep navy, one electric azure accent and a single connected loop that resolves i
 - **Read first:** [`brand-guide.md`](brand-guide.md) — story, tagline, logo rules, color, typography, voice, motion, app-theme mapping.
 - **For code:** [`tokens.json`](tokens.json) — colors, type, spacing, radii, light/dark UI themes, terminal ANSI palettes, elevation, motion and the mapping to the desktop app's theme fields. `themes.dark.palette` / `themes.light.palette` are the flat, ready-to-map UI palettes (`bg`, `surface`, `raised`, `border`, `text`, `muted`, `accent`, `success`, `warn`, `danger`, `focus`, `terminal` bg/fg + ANSI 16).
 - **Fonts:** [`fonts/`](fonts/README.md) — Montserrat Regular 400, Medium 500, SemiBold 600, Bold 700, ExtraBold 800 (`Montserrat-*.ttf`, SIL OFL 1.1) with `OFL-Montserrat.txt`, unmodified upstream builds ready to bundle with the app.
+- **Video:** [`video/`](video/README.md) — 27.3 s English promo [`rustyterm-promo.mp4`](video/rustyterm-promo.mp4) (1920×1080, 60 fps, H.264 + AAC stereo 48 kHz, 8.0 MiB) with an original score synthesized in Bloodshot; film source in `video/source/`, re-render steps in `video/README.md`. Not part of the app build or packaging.
 
 Tagline: **Tu infraestructura, en tus manos.** · **Your infrastructure, in your hands.**
 
@@ -84,6 +85,7 @@ branding/
 ├─ favicon.svg/.ico    browser / shortcut icons
 ├─ brand-cover.svg/.png  1200×630 social cover
 ├─ fonts/              Montserrat 400/500/600/700/800 + OFL-Montserrat.txt + README
+├─ video/              27.3 s English promo with original score (rustyterm-promo.mp4) + source/ + README
 └─ logo-concepts/      exploration sheets and alternatives that were not chosen
 ```
 

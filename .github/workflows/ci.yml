@@ -99,3 +99,9 @@ jobs:
       - name: Build desktop binary (Windows)
         if: runner.os == 'Windows'
         run: cargo build -p rustyterm --locked
+
+      # Release packaging omits the optional `devtools` app feature; keep that configuration
+      # compiling in CI (debug/test commands above keep devtools by default).
+      - name: Check desktop release feature set (Windows)
+        if: runner.os == 'Windows'
+        run: cargo check -p rustyterm --no-default-features --locked

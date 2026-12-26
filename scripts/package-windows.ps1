@@ -24,8 +24,8 @@ $Version = ($Version.TrimStart('v')) -replace '\+.*$', ''
 if (-not $Version) { throw "Version must not be empty" }
 
 if (-not $SkipBuild) {
-    Write-Host "Building release binary (thin LTO)..."
-    cargo build --release --locked -p rustyterm
+    Write-Host "Building release binary (no devtools, size-optimized LTO)..."
+    cargo build --release --locked --no-default-features -p rustyterm
     if ($LASTEXITCODE -ne 0) { throw "cargo build --release failed" }
 }
 

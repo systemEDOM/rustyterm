@@ -184,6 +184,7 @@ ANSI colors are remote-controlled content. The palette aims for legible defaults
 
 ### 3.1 Sidebar
 
+- **Header (54 px):** brand mark (white loop + bright-azure cursor) + `RustyTerm` wordmark (Montserrat Bold 17 px) followed by the small credit **`by OmSoft`** (Montserrat Medium 12 px, `sidebar.muted` `#A9C8F5`, baseline-aligned, plain text — no pill/badge), collapse-sidebar button at the right. The onboarding/unlock masthead repeats the same `by OmSoft` credit after the wordmark (`term_dim`).
 - **Top:** search / quick-connect field, placeholder `Search hosts or type user@host`, shortcut hint `Ctrl+P` shown muted. Typing filters hosts, groups, tags and snippets live. If the input parses as `user@host[:port]` (or matches no item exactly), the first row offers `Connect to user@host:22` with Enter.
 - **Sections:**
   - `Favorites` (star icon), shown only when at least one favorite exists; lists favorite hosts first.

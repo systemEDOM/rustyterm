@@ -58,10 +58,13 @@ unsafe_code = "forbid"
 all = { level = "warn", priority = -1 }
 
 [profile.release]
-# Thin LTO + 16 codegen units keeps release builds practical on a workstation
-# (Rune is a large workspace) while retaining cross-crate inlining.
-lto = "thin"
-codegen-units = 16
+# Size-first release: one fat-LTO unit + `opt-level = "z"` (22.14 MiB vs 26.38 MiB at
+# `opt-level = "s"`; typing/palette latency matched). Release packaging passes
+# `--no-default-features` to omit Rune devtools. See docs/DEVELOPMENT.md and
+# apps/desktop/INTEGRATION.md §12.
+lto = "fat"
+codegen-units = 1
+opt-level = "z"
 strip = true
 panic = "abort"
 

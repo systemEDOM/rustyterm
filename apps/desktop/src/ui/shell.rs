@@ -120,7 +120,20 @@ fn sidebar_header(_s: &AppState, t: &Palette) -> El {
         .pl(14.0)
         .pr(8.0)
         .child(mark)
-        .child(text("RustyTerm").font(ts::BRAND).color(t.text))
+        .child(
+            // Wordmark + credit share a baseline; the credit is smaller and quieter (muted ice).
+            row()
+                .key("sidebar-brand")
+                .items_baseline()
+                .gap(5.0)
+                .child(text("RustyTerm").font(ts::BRAND).color(t.text))
+                .child(
+                    text("by OmSoft")
+                        .key("sidebar-by-omsoft")
+                        .font(ts::LABEL)
+                        .color(t.muted),
+                ),
+        )
         .child(el().grow(1.0))
         .child(
             icon_btn(

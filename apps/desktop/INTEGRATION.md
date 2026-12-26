@@ -458,9 +458,18 @@ only in live mode so demo scenes stay pixel-identical).
 
 ## 10. Tests and evidence
 
-- Demo: 31 tests + 33 scenes. All 33 scene renders, 5 `min-*` renders and both tree dumps are
+- Demo: 32 tests + 33 scenes. All 33 scene renders, 5 `min-*` renders and both tree dumps are
   deterministic across repeated runs (the pre-THEME-01 baseline was byte-identical; the brand-navy
   sidebar + Settings System scene intentionally changed the renders).
+- **Brand credit "by OmSoft" (demo test)**: `brand_credit_sits_with_the_wordmark_in_the_sidebar_and_auth_masthead`
+  finds `sidebar-by-omsoft` in dark and light workspaces (and at 980×640 with `collapse-sidebar`
+  intact), `auth-by-omsoft` on onboarding and locked, and checks both credits are exposed as
+  plain accessible text next to "RustyTerm". Sidebar style: Montserrat Medium 12 px
+  (`ts::LABEL`) in `sidebar.muted` `#A9C8F5` (7.06:1 on `#003473`), 5 px gap, baseline-aligned
+  with the 17 px wordmark inside `sidebar-brand`; auth masthead: same face/weight in `term_dim`
+  `#8CA5CB` (6.80:1 on `#001B3F`), 6 px gap, `auth-brand`. The flex spacer keeps ≈24 px
+  between the credit and the collapse button at the fixed 292 pt sidebar width (≈4 px at 272 pt);
+  the sidebar is not resizable in v0.2.
 - **Brand-navy sidebar + System preference (demo, 3 tests)**:
   `sidebar_palette_is_brand_navy_in_both_themes` (every sidebar palette field matches across
   Noche/Día; `bg` is brand navy `#003473`; the rest of the palette still switches),
@@ -644,33 +653,54 @@ only in live mode so demo scenes stay pixel-identical).
   `sftp_upload`/`sftp_download` and the Replace prompts, and the live scripted captures use the
   dev-server example).
 
-## 12. Memory knobs (RAM)
+## 12. Memory and binary-size knobs
 
-- **Rune feature set** (`apps/desktop/Cargo.toml`): `default-features = false` with only
-  `native-file-dialog` (implies `desktop-shell` -> `uber-shaders`, `animated-icons`/`icons`,
-  `app-drag`, `css-grid`, `terminal-grid`, `memory-inspect`), `devtools` (implies `headless`,
-  `json`, `uber-shaders`; debug-only `--scene`/`--snap`/`--tree`/`--script` and the
-  `headless_runtime` tests), `text-edit` (implies `text-selection`), `accessibility`
-  (`a11y-tree`), `png` (`set_app_icon`) and `aat`, `autohint`, `tt-hinting` (text hinting;
-  without these three every scene snapshot changes glyph rasterization). Omitted defaults
-  RustyTerm never uses: `media` (`rune-media-av`/`rune-media-surface`), `embedded-fonts`
-  (bundled Inter/IBM Plex; the app registers Montserrat + JetBrains Mono), `layer-effects`,
-  `retained-paint`, `partial-damage`, `spellcheck`/`hunspell`, `virtual-list`, `svg`/
-  `svg-raster` and the JPEG/GIF/WebP/BMP/ICO/animated/ICC/PDF codecs, `cpu-boot`, plus the
-  non-Windows backends. `Cargo.lock` drops the ten crates those features pulled in (no new
-  dependencies).
-- **GPU-first startup**: `main.rs` runs `App::new(spec()).cpu_first(CpuFirst::Off).run()` and
-  `cpu-boot` is not compiled in, so windows open directly on the GPU instead of painting
-  CPU-first startup frames and handing over (headless `--snap`/`--tree` already render on the
-  GPU). With `cpu-boot` absent, `RUNE_CPU_FIRST` cannot re-enable the CPU painter.
-- **Dev/test profile**: root `Cargo.toml` sets `[profile.dev.package."*"] opt-level = 2` so
-  Rune and the other dependencies are optimized in debug/test builds while the `rustyterm` crate
-  stays at opt-level 0 (incremental rebuilds stay ~10 s once dependencies are built). This
-  lowers debug working set/peak by ~25 % and makes `cargo test -p rustyterm` ~10× faster;
-  the first full dependency build takes ~10 min.
-- The remaining resident memory is dominated by Rune's Dx12 GPU stack (device, swapchain,
-  pipelines, vendor driver) and cannot be reduced from app code; see the task report for the
-  measured baseline/after numbers and the reusable `perf-ram\measure-ram.ps1` harness.
+- **Rune feature set** (`apps/desktop/Cargo.toml`): `default-features = false` with
+  `cpu-boot` (software rasterizer/`CpuPainter`), `native-file-dialog` (implies `desktop-shell`
+  -> `uber-shaders`, `animated-icons`/`icons`, `app-drag`, `css-grid`, `terminal-grid`,
+  `memory-inspect`), `text-edit`, `accessibility`, `png` (`set_app_icon`) and `aat`,
+  `autohint`, `tt-hinting` (hinting kept for pixel-identical text). `devtools` is an optional
+  app feature, **default-on** so debug builds/tests keep `--scene`/`--snap`/`--tree`/`--script`
+  and the headless runtime; release packaging builds with `--no-default-features` to omit
+  Rune devtools/headless/JSON/preview (the pinned Rune `rune-cpu-boot` crate is the only
+  lockfile addition; no external dependencies).
+- **CPU-only release windows**: `main.rs` selects `CpuFirst::Only` when
+  `not(debug_assertions)` and `CpuFirst::Off` in debug (so debug `--snap`/`--tree` stay
+  GPU-rendered and byte-identical). Release opens an opaque window directly in Rune's GDI
+  `CpuPainter` path with no D3D12 device, swapchain, pipelines, DXGI enumeration or GPU driver
+  (observed loaded modules include `dcomp.dll` only among GPU-related patterns; no `d3d12.dll`,
+  `dxgi.dll`, `D3D12Core.dll` or AMD/NVIDIA driver modules). `RUNE_CPU_FIRST=off|only|auto|gpu`
+  overrides the mode at runtime without rebuilding; `off` is the documented GPU escape hatch.
+- **Measured RAM (release, quiet, 3 reps, medians, 1536×864 primary display)**: CPU-only live
+  onboarding PrivateWS **14.16 MB** / WS 41.89 / PrivateBytes 16.54 / PeakWS 42.15; live locked
+  14.01 / 42.43 / 16.48 / 42.68; demo workspace settled 14.98 / 42.80 / 17.34 / 43.36, and
+  after interaction (palette/typing + redraw; Rune's second full-display DIB and presenter
+  worker active) **24.25 MB** PrivateWS / 57.29 WS / 28.41 PrivateBytes / 58.89 PeakWS. Same
+  binary with `RUNE_CPU_FIRST=off` (GPU path): onboarding 49.89 / 91.41 / 69.46 / 93.59;
+  workspace 53.95 / 94.48 / 72.99 / 95.81, post-interaction 56.92 / 102.30 / 76.62 / 109.21.
+  Debug workspace (GPU): 61.12 / 114.32 / 82.86 / 115.87. Rune sizes the CPU DIB to the full
+  monitor (double-buffered on first steady dirty frame); a 2560×1440 primary adds ~9.4 MB per
+  DIB, so high-resolution displays move PrivateWS toward the 30–45 MB range.
+- **CPU-only responsiveness trade-off**: warm startup 69–80 ms (GPU 40–58 ms), idle
+  0–0.016 s/10 s, char typing latency ~0.13 ms and no probe over 100 ms (same as GPU), but
+  animation-heavy interaction burns CPU raster threads: palette-open + typing burst median
+  **4.35 CPU-s vs 0.31 CPU-s on GPU**; cursor-sweep motion ~0.38–0.58 s vs 0.17–0.22 s over
+  5 s. Latency is unchanged; CPU/battery cost is the CPU-only trade-off, with
+  `RUNE_CPU_FIRST=off` as opt-out (an in-app reduced-motion/renderer toggle is deferred).
+- **Fonts**: bundled TTFs in `apps/desktop/assets/fonts/` are glyph subsets (2,217,200 B → **1,155,748 B**)
+  with outlines, hinting, layout tables and name IDs 1/2/4/6/16/17 preserved; unmodified
+  upstream fonts remain in `branding/fonts/`. Montserrat ExtraBold (weight 800, unused) is no
+  longer bundled. `pyftsubset` flags/sets: see task records; 40/40 headless artifacts stayed
+  byte-identical.
+- **Release profile/size** (`Cargo.toml`): fat LTO, 1 CGU, `opt-level = "z"`, strip,
+  `panic = "abort"`. Windows GNU size went 46,386,688 B baseline → 44,896,768 B (thin/16,
+  no-devtools, `cpu-boot`, subset fonts) → 27,657,216 B (fat/1, `s`) → **23,217,152 B (22.14 MiB,
+  fat/1, `z`)**. lld ICF (`--icf=all`) linked but was +7 KB (rejected). UPX 5.3.1 shrinks the
+  exe to 8,192,512 B (`--best --lzma`) but doubles PrivateWS to 36–48 MB and slows startup, so
+  it is not used or offered by default.
+- **Dev/test profile**: root `Cargo.toml` keeps `[profile.dev.package."*"] opt-level = 2`
+  (dependencies optimized, `rustyterm` at opt-level 0 for fast incremental rebuilds; debug
+  deps rebuild ~4 min after feature changes on the reference machine).
 
 ## 13. UI fluidity (PERF-02)
 

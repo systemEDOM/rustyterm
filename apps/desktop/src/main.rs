@@ -179,16 +179,18 @@ pub fn setup(s: &mut AppState, waker: Waker) {
     s.setup_live(waker);
 }
 
-/// Bundled fonts (SIL OFL 1.1): Montserrat for UI (Regular/Medium/SemiBold/Bold/ExtraBold) and
-/// JetBrains Mono for terminal and code. Licences live next to the files in
-/// `apps/desktop/assets/fonts/`. The five Montserrat files carry the typographic family
-/// "Montserrat" (name ID 16), so Rune registers them as one family with weights 400-800.
+/// Bundled fonts (SIL OFL 1.1): Montserrat for UI (Regular/Medium/SemiBold/Bold; weights
+/// 400/500/600/700) and JetBrains Mono for terminal and code (Regular/Medium/Bold). Licences live
+/// next to the files in `apps/desktop/assets/fonts/`. The TTFs are glyph-subset copies (Latin,
+/// punctuation, symbols, Greek/Cyrillic and box drawing for the mono face) with outlines, hinting,
+/// layout tables and family/name records preserved; the unmodified upstream fonts live in
+/// `branding/fonts/`. Rune resolves the typographic family ("Montserrat" / "JetBrains Mono"),
+/// so the bundled weights register as one family each.
 pub const FONTS: &[&[u8]] = &[
     include_bytes!("../assets/fonts/Montserrat-Regular.ttf"),
     include_bytes!("../assets/fonts/Montserrat-Medium.ttf"),
     include_bytes!("../assets/fonts/Montserrat-SemiBold.ttf"),
     include_bytes!("../assets/fonts/Montserrat-Bold.ttf"),
-    include_bytes!("../assets/fonts/Montserrat-ExtraBold.ttf"),
     include_bytes!("../assets/fonts/JetBrainsMono-Regular.ttf"),
     include_bytes!("../assets/fonts/JetBrainsMono-Medium.ttf"),
     include_bytes!("../assets/fonts/JetBrainsMono-Bold.ttf"),
@@ -223,12 +225,17 @@ fn main() {
     }
     // Windows opened after this call show the icon in the title bar, taskbar and Alt+Tab.
     // Headless runs (`--snap`, `--tree`) ignore it.
-    // Open the window directly on the GPU (`CpuFirst::Off`): the CPU-first startup painter is
-    // compiled out (no `cpu-boot` Rune feature) and this keeps GPU-first explicit. It avoids
-    // the CPU-first frame buffers and the resident memory they keep in release (see
-    // INTEGRATION.md §12); headless `--snap`/`--tree` already render on the GPU.
+    // Release builds render on Rune's CPU painter only (`CpuFirst::Only`): no D3D12 device,
+    // swapchain, pipelines or vendor driver, which removes the ~35-40 MB GPU stack. Debug builds
+    // stay GPU-first (`CpuFirst::Off`) so `--snap`/`--tree` evidence remains GPU-identical.
+    // `RUNE_CPU_FIRST=off|only|auto|gpu` overrides this at runtime without a rebuild.
     let _ = rune::set_app_icon(ICON_PNG);
-    App::new(spec()).cpu_first(CpuFirst::Off).run();
+    let mode = if cfg!(debug_assertions) {
+        CpuFirst::Off
+    } else {
+        CpuFirst::Only
+    };
+    App::new(spec()).cpu_first(mode).run();
 }
 
 /// Startup self-replace: best-effort, never blocks or fails startup. Ignores `NoPending` and

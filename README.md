@@ -182,6 +182,7 @@ On first connect the app stops on the unknown host key, shows its SHA-256 finger
 The **RustyTerm** identity — *the prompt that connects* — combines the deep navy and electric azure palette of OmSoft with an original connected-loop mark that resolves into a terminal prompt and cursor.
 
 - Tagline: **Tu infraestructura, en tus manos.** · **Your infrastructure, in your hands.**
+- Credit: the app shows a quiet **by OmSoft** byline next to the RustyTerm wordmark in the sidebar header and the onboarding/unlock masthead.
 - Assets: `branding/logo-primary.svg` / `logo-dark.svg` (horizontal), `logo-lockup-vertical*.svg` (stacked), `logo-mark*.svg` (symbol), `icon-{512,256,128,64,32}.png` + `favicon.ico`, `brand-cover.svg/.png` (1200×630).
 - Tokens: `branding/tokens.json` (colors, light/dark UI + terminal palettes, type, spacing, radii, motion, app mapping) and the full guide in `branding/brand-guide.md`.
 

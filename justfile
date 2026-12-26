@@ -48,8 +48,9 @@ audit:
 ci: fmt-check clippy test deny
 
 # Release build of the desktop binary (apps/desktop is not a default member).
+# `--no-default-features` omits the optional Rune devtools feature; debug/test commands keep it.
 build:
-    cargo build --release -p rustyterm
+    cargo build --release --locked --no-default-features -p rustyterm
 
 # Run the desktop app.
 ui:
