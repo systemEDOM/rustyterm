@@ -2,8 +2,11 @@
 //!
 //! Every colour, type style and spacing step the UI uses comes from this module. `Palette::new`
 //! resolves the dark ("Noche") or light ("Día") theme from `branding/tokens.json`
-//! (`themes.dark.palette` / `themes.light.palette`). The terminal keeps its own deep-navy
-//! "Noche" palette in both themes so the shell stays the protagonist.
+//! (`themes.dark.palette` / `themes.light.palette`). The sidebar keeps its own brand-navy token
+//! set (`SidebarPalette`, resolved through `Palette::sidebar`) in both themes, so the rail always
+//! reads as the brand while the rest of the UI follows the theme (and the OS when the preference
+//! is System). The terminal keeps its own deep-navy "Noche" palette in both themes so the shell
+//! stays the protagonist.
 //!
 //! Fonts: Montserrat (UI) and JetBrains Mono (terminal / code), both SIL OFL 1.1, bundled
 //! under `apps/desktop/assets/fonts/` and registered through `AppSpec::fonts`. Rune resolves the
@@ -284,6 +287,172 @@ impl Palette {
             term_magenta: c(0xB7, 0x9C, 0xFF),
             term_white: c(0xC9, 0xD8, 0xEE),
         }
+    }
+
+    /// Sidebar rail palette: the brand navy in every theme (Noche and Día alike). Mirrors
+    /// `branding/tokens.json` → `sidebar`; the rest of the UI keeps using `Palette::new(dark)`.
+    /// `dark` is true because the rail is a dark surface for shared widgets (hover/press logic),
+    /// not because of the selected theme.
+    #[must_use]
+    pub fn sidebar(&self) -> Self {
+        let s = SidebarPalette::new();
+        Self {
+            dark: true,
+            bg: s.bg,
+            panel: s.bg,
+            raised: s.raised,
+            raised_2: s.raised,
+            bar: s.press,
+            hairline: s.hairline,
+            hairline_soft: s.hairline_soft,
+            overlay_border: s.overlay_border,
+            text: s.text,
+            text_soft: s.text_soft,
+            muted: s.muted,
+            faint: s.faint,
+            disabled: s.disabled,
+            accent: s.accent,
+            accent_ink: s.accent_ink,
+            accent_soft: s.accent_soft,
+            accent_line: s.accent_line,
+            accent_text: s.accent_text,
+            success: s.success,
+            success_soft: s.success_soft,
+            success_text: s.success_text,
+            danger: s.danger,
+            danger_ink: s.danger_ink,
+            danger_soft: s.danger_soft,
+            danger_text: s.danger_text,
+            warning: s.warning,
+            warning_soft: s.warning_soft,
+            warning_text: s.warning_text,
+            focus: s.focus,
+            hover: s.hover,
+            press: s.press,
+            input_bg: s.input_bg,
+            kbd_bg: s.kbd_bg,
+            scrim: s.scrim,
+            shadow: s.shadow,
+            shadow_soft: s.shadow_soft,
+            // Unused inside the rail; keep the active theme's terminal table.
+            term_bg: self.term_bg,
+            term_bg_soft: self.term_bg_soft,
+            term_line: self.term_line,
+            term_fg: self.term_fg,
+            term_dim: self.term_dim,
+            term_faint: self.term_faint,
+            term_green: self.term_green,
+            term_cyan: self.term_cyan,
+            term_blue: self.term_blue,
+            term_yellow: self.term_yellow,
+            term_red: self.term_red,
+            term_magenta: self.term_magenta,
+            term_white: self.term_white,
+        }
+    }
+}
+
+/// Brand-navy sidebar tokens, identical in both themes. Every contrast pair used by the rail
+/// meets WCAG 2.2 AA on `#003473`: text 11.2:1, soft text 8.8:1, muted 7.1:1, sky 6.2:1
+/// (4.8:1 on the selected wash), accent ink on bright azure 6.6:1, status dots 4.6–6.9:1 and
+/// the sky focus ring 6.2:1. Mirrors `branding/tokens.json` → `sidebar`.
+#[derive(Clone, Copy)]
+pub struct SidebarPalette {
+    /// Brand navy field (navy.700).
+    pub bg: Color,
+    /// Lifted navy for open rows and the empty-state tile.
+    pub raised: Color,
+    /// Sunken navy for the search field (ink.800).
+    pub input_bg: Color,
+    /// Keyboard-shortcut chip.
+    pub kbd_bg: Color,
+    /// Ice wash for hover states.
+    pub hover: Color,
+    /// Sunken navy press state (ink.850).
+    pub press: Color,
+    pub hairline: Color,
+    pub hairline_soft: Color,
+    pub overlay_border: Color,
+    /// Primary text (azure.050).
+    pub text: Color,
+    /// Secondary text (azure.200).
+    pub text_soft: Color,
+    /// Metadata and inactive icons (soft ice).
+    pub muted: Color,
+    /// Placeholders and counts (azure.300 sky).
+    pub faint: Color,
+    pub disabled: Color,
+    /// Bright azure fill for primary actions and connecting dots (azure.400).
+    pub accent: Color,
+    /// Ink text/icons on the azure fill (ink.900).
+    pub accent_ink: Color,
+    /// Selected row, chip and active tool background.
+    pub accent_soft: Color,
+    /// Selected row, chip and active tool border.
+    pub accent_line: Color,
+    /// Accent text and icons on navy (azure.300 sky).
+    pub accent_text: Color,
+    pub success: Color,
+    pub success_soft: Color,
+    pub success_text: Color,
+    pub danger: Color,
+    pub danger_ink: Color,
+    pub danger_soft: Color,
+    pub danger_text: Color,
+    pub warning: Color,
+    pub warning_soft: Color,
+    pub warning_text: Color,
+    /// Focus ring on navy (azure.300 sky).
+    pub focus: Color,
+    pub scrim: Color,
+    pub shadow: Color,
+    pub shadow_soft: Color,
+}
+
+impl SidebarPalette {
+    #[must_use]
+    pub fn new() -> Self {
+        Self {
+            bg: c(0x00, 0x34, 0x73),
+            raised: c(0x00, 0x41, 0x8A),
+            input_bg: c(0x00, 0x29, 0x5C),
+            kbd_bg: c(0x00, 0x30, 0x6A),
+            hover: ca(0xC9, 0xDE, 0xFF, 0.10),
+            press: c(0x00, 0x21, 0x4D),
+            hairline: ca(0xC9, 0xDE, 0xFF, 0.30),
+            hairline_soft: ca(0xC9, 0xDE, 0xFF, 0.14),
+            overlay_border: ca(0xC9, 0xDE, 0xFF, 0.34),
+            text: c(0xF2, 0xF7, 0xFF),
+            text_soft: c(0xC9, 0xDE, 0xFF),
+            muted: c(0xA9, 0xC8, 0xF5),
+            faint: c(0x8F, 0xBC, 0xFF),
+            disabled: ca(0xF2, 0xF7, 0xFF, 0.40),
+            accent: c(0x5A, 0xA2, 0xFF),
+            accent_ink: c(0x00, 0x1B, 0x3F),
+            accent_soft: ca(0x5A, 0xA2, 0xFF, 0.16),
+            accent_line: ca(0x8F, 0xBC, 0xFF, 0.60),
+            accent_text: c(0x8F, 0xBC, 0xFF),
+            success: c(0x4F, 0xD6, 0xA0),
+            success_soft: ca(0x4F, 0xD6, 0xA0, 0.16),
+            success_text: c(0x4F, 0xD6, 0xA0),
+            danger: c(0xFF, 0x7A, 0x7A),
+            danger_ink: c(0x2A, 0x08, 0x08),
+            danger_soft: ca(0xFF, 0x7A, 0x7A, 0.16),
+            danger_text: c(0xFF, 0x8A, 0x8A),
+            warning: c(0xFF, 0xB4, 0x54),
+            warning_soft: ca(0xFF, 0xB4, 0x54, 0.16),
+            warning_text: c(0xFF, 0xB4, 0x54),
+            focus: c(0x8F, 0xBC, 0xFF),
+            scrim: ca(0x00, 0x08, 0x18, 0.64),
+            shadow: ca(0x00, 0x06, 0x14, 0.55),
+            shadow_soft: ca(0x00, 0x06, 0x14, 0.35),
+        }
+    }
+}
+
+impl Default for SidebarPalette {
+    fn default() -> Self {
+        Self::new()
     }
 }
 

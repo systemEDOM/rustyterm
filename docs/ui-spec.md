@@ -16,8 +16,11 @@
 
 Two themes share one semantic token set (full machine-readable values in [`branding/tokens.json`](../branding/tokens.json)):
 
-- **Dark — "Noche" (default):** navy canvas `#001B3F`, panels `#00214D`, raised surfaces `#00295C`, accent azure `#5AA2FF`, sky accent text `#8FBCFF`.
-- **Light — "Día":** mist canvas `#F3F6FB`, white panels `#FFFFFF`, navy ink `#0B1F3A`, electric azure accent `#0061FF`. Same hierarchy, inverted surfaces, no washed-out grays.
+- **Sidebar — brand navy in every theme:** the sidebar always uses the brand palette (brand navy surface, white/sky text, azure accents), independent of the selected theme and of the OS appearance. It is the constant brand anchor in both modes.
+- **Dark — "Noche" (rest of the UI):** navy canvas `#001B3F`, panels `#00214D`, raised surfaces `#00295C`, accent azure `#5AA2FF`, sky accent text `#8FBCFF`.
+- **Light — "Día" (rest of the UI):** mist canvas `#F3F6FB`, white panels `#FFFFFF`, navy ink `#0B1F3A`, electric azure accent `#0061FF`. Same hierarchy, inverted surfaces, no washed-out grays.
+
+**Default theme: `System`.** The rest of the UI follows the OS light/dark preference; `Dark` and `Light` can be selected manually in Settings → Appearance. In every case the sidebar stays brand navy (with its own token set in `theme.rs`; see §2.1.1).
 
 The palette and rounded-loop language are inspired by [omsoft.com.mx](https://omsoft.com.mx); the RustyTerm mark and wordmark are original artwork, not a copy of the OmSoft logo.
 
@@ -35,7 +38,7 @@ Rules:
 | Token | Dark (Noche) | Light (Día) | Use |
 |---|---|---|---|
 | `bg.canvas` | `#001B3F` | `#F3F6FB` | Window background, terminal default background, workspace backdrop |
-| `bg.panel` | `#00214D` | `#FFFFFF` | Sidebar, panels, dialogs, menus, status bar base |
+| `bg.panel` | `#00214D` | `#FFFFFF` | Panels, dialogs, menus, status bar base (the sidebar uses its own §2.1.1 token set) |
 | `bg.raised` | `#00295C` | `#F7FAFD` | Nested or elevated surfaces: inputs, table headers, hovered rows, selected chips |
 | `bg.overlay` | `rgba(0, 8, 24, 0.64)` | `rgba(3, 15, 36, 0.48)` | Scrim behind modal dialogs |
 | `border.hairline` | `rgba(143, 188, 255, 0.20)` | `#D7E1EE` | Dividers, table rules, pane separators, rest input borders |
@@ -61,6 +64,28 @@ Rules:
 Warnings use `warning` with a warning icon; errors use `danger`; confirmations and "connected" use `success`. `focus` is distinct from `accent` so focus and active state never get confused when both are visible. On navy, `#0061FF` is only 2.4:1 against `#003473`; use the lifted dark accent `#5AA2FF` and sky `#8FBCFF` instead.
 
 Contrast target: WCAG 2.2 AA — body text ≥ 4.5:1 against its background, large text and meaningful UI boundaries ≥ 3:1. `accent.text` exists because raw `accent` on white does not meet 4.5:1 for small text. On `accent` fills, text uses `text.on-accent` (navy ink in the dark theme, white in the light theme). Verified pairs are recorded in `branding/tokens.json` → `accessibility.verifiedPairs`.
+
+#### 2.1.1 Sidebar tokens (brand navy in both themes)
+
+The sidebar always paints on the brand palette, identical in Noche and Día, and receives only this token set (no Noche/Día chrome tokens inside the rail). Defined as `SidebarPalette` in `apps/desktop/src/theme.rs` (exposed through `Palette::sidebar()`); machine-readable values live in `branding/tokens.json` → `sidebar` (with 12 verified AA pairs) and the rationale in `branding/brand-guide.md` §4.2.
+
+| Token | Value | Use |
+|---|---|---|
+| `sidebar.bg` | `#003473` | Rail background (brand navy, navy.700); right edge `1 pt` `sidebar.hairline` (`#3C679D` over bg) |
+| `sidebar.raised` | `#00418A` | Open-session rows, empty-state tile, search hover |
+| `sidebar.input-bg` | `#00295C` | Sunken search field |
+| `sidebar.kbd-bg` | `#00306A` | Shortcut chip (`Ctrl K`) |
+| `sidebar.hover` / `press` | `rgba(201, 222, 255, 0.10)` / `#00214D` | Hover wash (`#144581` over bg) / pressed sink |
+| `sidebar.hairline` / `soft` / `overlay-border` | `rgba(201, 222, 255, 0.30 / 0.14 / 0.34)` | Borders, separators, overlays |
+| `sidebar.text` / `text-soft` | `#F2F7FF` / `#C9DEFF` | Labels and headings (11.2:1) / hover-selected labels (8.8:1) |
+| `sidebar.muted` / `faint` | `#A9C8F5` / `#8FBCFF` | Secondary text and metadata (7.1:1; 5.4:1 on the selected wash) / placeholders, counts, sky accent text (6.2:1) |
+| `sidebar.disabled` | `rgba(242, 247, 255, 0.40)` | Disabled text and icons |
+| `sidebar.accent` / `accent-ink` | `#5AA2FF` / `#001B3F` | "New host" fill, connecting dot (4.6:1 on bg) / ink on accent (6.6:1) |
+| `sidebar.accent-soft` / `accent-line` / `accent-text` | `rgba(90, 162, 255, 0.16)` / `rgba(143, 188, 255, 0.60)` / `#8FBCFF` | Selected-row wash (`#0E4689`), selected border (`#5686C7`), sky labels/icons |
+| `sidebar.focus` | `#8FBCFF` | Focus ring (6.2:1 on bg) |
+| `sidebar.success` / `warning` / `danger` | `#4FD6A0` / `#FFB454` / `#FF7A7A` (+ `16 %` soft washes) | Status dots, banners, destructive affordances; danger ink `#2A0808`, danger text `#FF8A8A` |
+
+The brand mark in the sidebar header is always the white loop with the bright-azure cursor bar. Selected rows use the 16 % bright-azure wash, a `sidebar.accent-line` border and a 2 pt `sidebar.accent` signal bar on the left edge. Focus rings on the rail use `sidebar.focus`.
 
 ### 2.2 Terminal palette
 
@@ -131,7 +156,7 @@ ANSI colors are remote-controlled content. The palette aims for legible defaults
 
 - **Native window chrome** in v0.2: standard Windows title bar (icon, title "RustyTerm" or "RustyTerm — <active tab title>", minimize/maximize/close). No custom-drawn title bar, no frameless window, single window only.
 - The window is per-monitor DPI aware. All layout measurements are logical pixels scaled by the monitor DPI; layout reflows on DPI change without restart.
-- Three regions inside the client area: **sidebar**, **workspace** (tab strip + content), **status bar**. Sidebar and status bar use `bg.panel`; the workspace content area is `bg.canvas` so the terminal merges with it.
+- Three regions inside the client area: **sidebar**, **workspace** (tab strip + content), **status bar**. The sidebar uses the brand-navy sidebar token set (§2.1.1) in every theme; the status bar uses `bg.panel`; the workspace content area is `bg.canvas` so the terminal merges with it.
 
 ```text
 ┌ RustyTerm ─────────────────────────────────────────────────────────────── ─ □ × ┐  native
@@ -165,7 +190,7 @@ ANSI colors are remote-controlled content. The palette aims for legible defaults
   - Groups in `sort_order` then name order, collapsible; a group header shows name, host count (muted, right), and a disclosure chevron. Empty groups show a muted `No hosts` row.
   - `Ungrouped` hosts (hosts without a group) at the end, header hidden when empty.
   - During search, matching hosts are shown flat with their group name as muted metadata; non-matching groups are hidden.
-- **Host row:** single line 28px: label (primary, truncated with ellipsis), optional small muted suffix `user@host` when the sidebar is ≥ 320px wide; right side shows a status dot only when the host has an open session (connecting = accent, connected = success, failed = danger, disconnected = muted ring) and a filled `accent` star for favorites. Hover: `bg.raised`. Selected: `accent.subtle` background plus a 2px `accent` bar on the left edge. Session state is carried by the status dot; the selection bar stays azure.
+- **Host row:** single line 28px: label (primary, truncated with ellipsis), optional small muted suffix `user@host` when the sidebar is ≥ 320px wide; right side shows a status dot only when the host has an open session (connecting = accent, connected = success, failed = danger, disconnected = muted ring) and a filled `accent` star for favorites. Hover: `sidebar.raised`. Selected: 16 % bright-azure wash (`sidebar.accent-soft`, `#0E4689` over brand navy) + `sidebar.accent-line` border + a 2 pt `sidebar.accent` signal bar on the left edge. Session state is carried by the status dot; the selection bar stays azure. The sidebar always uses the brand-navy token set (§2.1.1), in both Noche and Día.
 - **Row actions:** Enter or double-click connects: if a tab showing that host already exists, its pane is focused; otherwise a new tab opens. Context menu: Connect, Connect in new tab (always opens a new tab), Connect with jump hosts…, Edit host, Duplicate, Rename (`F2`, inline edit of label), Toggle favorite, Copy `user@host`, Delete host. Right-click on a group: New host here, Rename group, Move up/down, Delete group. The `+ Add host` icon button sits in the sidebar header row, right of the search field (tooltip "Add host").
 - **Footer:** four compact navigation buttons with icons and labels: `Keys`, `Known hosts`, `Snippets`, `Settings`. They open manager views in the workspace area and show an active state while that view is open.
 - **Empty sidebar (no hosts):** Favorites/groups hidden; centered block: "No hosts yet" / "Add a host or connect with user@host." with buttons `Add host` (primary) and `Quick connect`. Secondary link: `Import an export`.
@@ -669,7 +694,7 @@ Manager view, 720px max content width; a single scrolling column of sections in 
 
 | Section | Controls |
 |---|---|
-| Appearance | Theme: `Dark` / `Light` / `System` (segmented; default `Dark`). Description of the palette; changes apply immediately and persist |
+| Appearance | Theme: `Dark` / `Light` / `System` (segmented; default `System` — follows the OS light/dark mode; only the rest of the UI switches, the sidebar always stays brand navy). Description of the palette; changes apply immediately and persist |
 | Terminal | Font family (default `JetBrains Mono`, the bundled monospace face), font size 10–28 (default 13.5; stepper with preview line), scrollback lines 1,000–100,000 (default 10,000; numeric field with validation), note "Scrollback beyond the limit is discarded. Terminal contents are never saved to disk unless you start an encrypted session recording." |
 | Security | Auto-lock: `1–240 minutes` or `Never (not recommended)` (default 15). Windows unlock (keychain): state + `Enable…` / `Disable…`; enabling shows how to unlock, disabling asks for the master password. Change master password: current, new, confirm + `Change password` button with inline success/error. Plaintext disclosure block: "Encrypted: host passwords, private keys, key passphrases. Not encrypted: labels, hostnames, usernames, notes, snippets, known-host public keys, settings and the workspace layout file." Link `Open Known hosts`. If session logging ships: toggle `Record sessions (encrypted)` default off with description |
 | Updates | Live mode only. Current version; status card ("Not checked yet", `Checking…`, "You're up to date", "Update vX.Y.Z available — Download", `Downloading…` (indeterminate; the download API yields bytes only when complete), "Update ready — Restart now" + `Release notes`, "Download from GitHub", or error text "Couldn't reach GitHub. Check your connection." / "The update signature couldn't be verified. Nothing was installed."), truncated plain-text release notes, and one primary action per state (`Check for updates` / `Check again` / `Download` / `Restart now`). With `Download updates automatically` on, a manual check finds and downloads immediately; the `Available — Download` state appears when automatic download is off. Toggles: `Check for updates on startup` (default on) and `Download updates automatically` (default on), persisted immediately. Footnote: "RustyTerm checks github.com/systemEDOM/rustyterm for releases. No telemetry or identifiers are sent; this is the only network request RustyTerm makes besides your SSH/SFTP connections." Read-only install location: "Update vX.Y.Z available — download from GitHub" (opens the release page) |

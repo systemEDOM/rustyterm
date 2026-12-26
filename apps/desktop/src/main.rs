@@ -55,14 +55,21 @@ use rune::{App, AppSpec, CpuFirst, Cx, El, KeyEvent, Tx, Waker, col};
 use state::{AppMode, AppState, Overlay, ThemePref};
 use theme::Palette;
 
+/// Resolves the palette theme for the rest of the UI from the saved preference. `System` follows
+/// the OS light/dark setting (`Cx::system_dark()`); the sidebar ignores this and stays brand navy.
+#[must_use]
+pub fn resolved_dark(s: &AppState, system_dark: bool) -> bool {
+    match s.settings.theme {
+        ThemePref::Dark => true,
+        ThemePref::Light => false,
+        ThemePref::System => system_dark,
+    }
+}
+
 /// Root view for every mode: auth screens, workspace, drop/update layers, overlays, then toasts.
 pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
     cx.reduced_motion(s.settings.reduce_motion);
-    let dark = match s.settings.theme {
-        ThemePref::Dark => true,
-        ThemePref::Light => false,
-        ThemePref::System => cx.system_dark(),
-    };
+    let dark = resolved_dark(s, cx.system_dark());
     let t = Palette::new(dark);
     // Logical workspace width from the first pass on: drives the Files dock breakpoint
     // (side-by-side dock vs. full-window fallback) without a layout round trip.

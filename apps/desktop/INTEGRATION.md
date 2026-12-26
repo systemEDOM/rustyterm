@@ -90,7 +90,13 @@ Event handling (`live_handle_event`):
   After a successful create/unlock job the worker also runs `confirm_healthy(exe, state_path)`
   (best-effort: removes `<exe>.old`, clears `failed_version`). Successful unlocks trigger the
   automatic update check (`live_maybe_auto_check_updates`).
-- **Settings mapping**: `AppSettings` ↔ `SettingsState` for theme, terminal font size, scrollback,
+- **Settings mapping**: `AppSettings` ↔ `SettingsState` for theme (`Dark`/`Light`/`System` ↔
+  `ThemePreference`; new vaults default to `System`, which follows `cx.system_dark()` for the rest
+  of the UI — the sidebar always renders from the brand-navy `Palette::sidebar()` and keeps its
+  own `SidebarPalette` in both themes. Rune redraws on OS theme changes: Windows
+  `WM_SETTINGCHANGE` → `ThemeChanged` → `rt.set_system_dark` marks the view dirty, invalidates
+  memos and requests a redraw when the window is not pinned to an explicit scheme, which the app
+  never pins), terminal font size, scrollback,
   auto-lock minutes, lock-disconnects, confirm-snippet-run, start-SFTP-at-home, restore-workspace
   and **`check_updates_on_startup` / `auto_download_updates`** (exposed as toggles in live
   Settings → Updates). Persisting reads `service.settings()` and writes only the mapped fields back
@@ -452,9 +458,19 @@ only in live mode so demo scenes stay pixel-identical).
 
 ## 10. Tests and evidence
 
-- Demo: 26 tests + 33 scenes. All 33 scene renders, 5 `min-*` renders and both tree dumps are
-  **byte-identical** to the previous evidence (SHA-256 compared before/after, including after
-  the Split menu / Files dock work: 40/40 files unchanged).
+- Demo: 31 tests + 33 scenes. All 33 scene renders, 5 `min-*` renders and both tree dumps are
+  deterministic across repeated runs (the pre-THEME-01 baseline was byte-identical; the brand-navy
+  sidebar + Settings System scene intentionally changed the renders).
+- **Brand-navy sidebar + System preference (demo, 3 tests)**:
+  `sidebar_palette_is_brand_navy_in_both_themes` (every sidebar palette field matches across
+  Noche/Día; `bg` is brand navy `#003473`; the rest of the palette still switches),
+  `sidebar_palette_meets_wcag_aa_contrast_on_brand_navy` (primary/secondary/muted/sky text,
+  search placeholder and chip, selected-row wash, hover/press, ink on azure, status dots and
+  focus ring), `theme_preference_resolves_light_dark_and_system` (Dark/Light pin the palette,
+  System follows `cx.system_dark()`, and the `settings` scene renders with System selected under
+  both OS appearances). Live: `live_host_key_snippet_known_host_and_settings_crud_go_through_the_service`
+  now also asserts a fresh vault maps the default `system` settings row to `ThemePref::System`
+  and that picking System persists `ThemePreference::System`.
 - **Split menu and Files dock (demo, 3 runtime tests)**: Split menu with one tab shows "Split
   terminal" disabled with "Open another host or tab first." (press does nothing, menu stays),
   Escape and outside presses close it and a checked item stops the split; after opening a
@@ -681,8 +697,10 @@ per-frame work that remains is Element-building, text shaping and layout. The me
   their own `pal-item-{i}` keys on selection, kind, icon, hint, title/detail and theme.
 - **Sidebar host rows and tab chips** (`ui/shell.rs`): `rune::memo`ed under their own
   `host-row-{label}` / `tab-wrap-{id}` keys on every input they paint or capture (identity,
-  label/target, connection/focus/favorite state, active/split state, theme). Keys, focus,
-  tooltips and accessibility paths are identical to the unmemoised rows.
+  label/target, connection/focus/favorite state, active/split state, theme). The sidebar subtree
+  uses `Palette::sidebar()` (identical in both themes), so rail rows do not rebuild on theme
+  switches while tab chips do. Keys, focus, tooltips and accessibility paths are identical to the
+  unmemoised rows.
 - **Layout handler + pane events** (`live.rs`, `ui/terminal_view.rs`): `live_terminal_layout`
   returns whether cols/rows changed; `on_layout_tx` calls `tx.live_only()` when they did not, so
   window/dock resizes inside one cell grid no longer commit a rebuild. `live_poll` collapses

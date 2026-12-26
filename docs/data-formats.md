@@ -238,7 +238,7 @@ Other settings rows are ignored by the app and left untouched by the vault. Sett
 
 | Field | JSON type | Default | Rules / meaning |
 |---|---|---|---|
-| `theme` | string | `"dark"` | `"dark"`, `"light"` or `"system"` |
+| `theme` | string | `"system"` | `"dark"`, `"light"` or `"system"` (follows the OS light/dark mode; the sidebar stays brand navy in every theme) |
 | `terminal_font_family` | string | `"JetBrains Mono"` | Trimmed; empty, longer than 80 characters or containing control characters falls back to the default |
 | `terminal_font_size` | number | `13.5` | Logical pixels, clamped to 10–28; non-finite values fall back to the default |
 | `scrollback_lines` | integer | `10000` | Per-pane scrollback cap, clamped to 1000–100000 |
@@ -252,7 +252,7 @@ Other settings rows are ignored by the app and left untouched by the vault. Sett
 
 ```json
 {
-  "theme": "dark",
+  "theme": "system",
   "terminal_font_family": "JetBrains Mono",
   "terminal_font_size": 13.5,
   "scrollback_lines": 10000,

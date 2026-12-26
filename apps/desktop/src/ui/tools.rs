@@ -1105,7 +1105,7 @@ pub fn settings_overlay(s: &AppState, t: &Palette) -> El {
             setting_row(
                 t,
                 "Theme",
-                "System follows your OS appearance. The terminal keeps its deep navy canvas either way.",
+                "System follows your OS appearance. The sidebar stays brand navy; the terminal keeps its deep navy canvas.",
                 segmented(
                     t,
                     "settings-theme",

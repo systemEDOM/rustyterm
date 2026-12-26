@@ -141,7 +141,7 @@ On light surfaces the amber warning fill is only 2.0:1 against white: use `warnT
 
 ### 4.2 Application themes
 
-RustyTerm's UI replaces "petrol & signal amber" with **Navy & Azure**: two themes, both native to the brand. The default (dark) theme is the one shown on the cover; light is its daylight twin. Complete token sets live in `tokens.json` → `themes.dark` and `themes.light`; `themes.<theme>.palette` is the same data as a flat, ready-to-map object (`bg`, `surface`, `raised`, `border`, `text`, `muted`, `accent`, `success`, `warn`, `danger`, `focus`, `terminal` bg/fg and ANSI 16, plus the companions below).
+RustyTerm's UI replaces "petrol & signal amber" with **Navy & Azure**: two themes, both native to the brand. The default is `System` (the rest of the UI follows the OS light/dark setting; `Dark` and `Light` can be pinned in Settings → Appearance). The cover shows the dark "Noche" theme; "Día" is its daylight twin. The sidebar is the constant: it stays brand navy in every theme (see below). Complete token sets live in `tokens.json` → `themes.dark`, `themes.light` and `sidebar`; `themes.<theme>.palette` is the same data as a flat, ready-to-map object (`bg`, `surface`, `raised`, `border`, `text`, `muted`, `accent`, `success`, `warn`, `danger`, `focus`, `terminal` bg/fg and ANSI 16, plus the companions below).
 
 | Role | Dark — "Noche" (default) | Light — "Día" |
 |---|---|---|
@@ -160,6 +160,8 @@ RustyTerm's UI replaces "petrol & signal amber" with **Navy & Azure**: two theme
 | Terminal bg / fg / cursor | `#001B3F` / `#E6F0FF` / `#5AA2FF` | `#FBFCFE` / `#0B1F3A` / `#0061FF` |
 
 **Accessibility:** every text pairing above meets WCAG 2.2 AA (≥ 4.5:1 for body text; ≥ 3:1 for large text, focus rings and meaningful control borders). Measured pairs are listed in `tokens.json` → `accessibility.verifiedPairs`. Usage exceptions: disabled text, decorative dividers and hover/selection washes are exempt; small text uses `accent.text` (not the brighter accent fill).
+
+**Sidebar — brand navy in every theme.** Only the rest of the UI switches between Noche, Día and the OS; the left rail is always `navy.700` `#003473` with white/ice text (`#F2F7FF` primary, `#C9DEFF` secondary, `#A9C8F5` muted, sky `#8FBCFF` for placeholders, counts, icons, focus and accent text). Primary actions on the rail use bright azure `#5AA2FF` with ink `#001B3F` labels; the search field is sunken `ink.800` `#00295C`; selected rows, chips and active tools sit on a 16% bright-azure wash (`#0E4689` over the rail) with a 60% sky border and a 2 pt bright-azure signal tick; hover is a 10% ice wash and press is `ink.850` `#00214D`. The mark on the rail is always the white loop with the bright-azure cursor (never `#0061FF`). Machine-readable values live in `tokens.json` → `sidebar` (identical in both themes; `Palette::sidebar()` in the app). Contrast on the rail: primary text 11.2:1, muted 7.1:1, sky 6.2:1 (4.8:1 on the selected wash), ink on azure 6.6:1, status dots 4.6–6.9:1, focus ring 6.2:1.
 
 **Terminal ANSI 16.** Default terminal is always the navy one (even in the light UI, if the user prefers): bg `#001B3F`, fg `#E6F0FF`, dim `#8CA5CB`, selection `#1F4E97`/`#FFFFFF`. ANSI colours stay content-friendly and distinct from the accent: red `#FF7A85`, green `#4FD6A0`, yellow `#FFC46B`, blue `#5AA2FF`, magenta `#B79CFF`, cyan `#56D9EA`, white `#C9D8EE`, brightBlack `#7D97C2` (full tables for both themes in `tokens.json`). Remote truecolor and 256-colour output renders as sent; the tables are defaults only.
 

@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added (in development)
 
+- Brand-colored sidebar and system-following theme: the sidebar always uses the brand navy palette (`#003473`, with its own AA-verified token set exposed in `theme.rs::SidebarPalette`, mirrored in `branding/tokens.json → sidebar` and `brand-guide.md` §4.2) in both Noche and Día themes, while the rest of the UI follows the OS light/dark appearance by default (`AppSettings.theme = "system"`; Dark/Light/System manual override in Settings → Appearance; OS theme flips redraw live). 52 UI tests (31 demo + 21 live), 40/40 scene renders hash-stable, previews and `files-dock.png` refreshed.
+
 - `rustyterm-vault`: local SQLite vault with forward-only migrations, Argon2id KEK + XChaCha20-Poly1305 per-field sealing with AAD, master password change, auto/explicit lock, optional Windows Credential Manager unlock, SSH key import/generate, encrypted/plaintext export v1 and transactional import (natural-key Replace/Skip/Conflict, caps, rollback), plus atomic host batch import.
 - `rustyterm-terminal`: `alacritty_terminal` adapter with capped scrollback, UTF-8/wide-char handling, 256/truecolor, alternate screen, selection/text extraction, mouse/key/paste encoding, terminal replies; OSC 52 disabled.
 - `rustyterm-ssh`: async SSH sessions (password, OpenSSH key + passphrase, agent best effort), per-hop host-key verification with structured unknown/mismatch errors, jump-host chains, 64 KiB streaming SFTP with `.part`-then-rename uploads/downloads, progress/cancel, local `-L` and dynamic SOCKS5 `-D` forwarding.

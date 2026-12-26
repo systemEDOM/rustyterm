@@ -268,12 +268,16 @@ pub fn icon(kind: Icon, color: Color, size: f32) -> El {
 // ---------------------------------------------------------------------------------------------
 
 /// Brand navy `#003473`: the loop of the mark on light surfaces (see `branding/logo-mark.svg`).
+/// The app's own mark sites (brand-navy sidebar, onboarding/unlock navy field) use the navy
+/// variant below; the light-surface pair stays available for light artwork (brand docs/About).
+#[allow(dead_code)]
 #[must_use]
 pub fn brand_navy() -> Color {
     Color::srgb_u8(0x00, 0x34, 0x73)
 }
 
-/// Electric azure `#0061FF`: the cursor bar of the mark on light surfaces.
+/// Electric azure `#0061FF`: the cursor bar of the mark on light surfaces (never on navy: 2.4:1).
+#[allow(dead_code)]
 #[must_use]
 pub fn brand_azure() -> Color {
     Color::srgb_u8(0x00, 0x61, 0xFF)
@@ -298,7 +302,8 @@ const MARK_CURSOR: &str = "M 41.5 55.75 H 55.75";
 ///
 /// `loop_color` paints the loop and its chevron, `accent` paints the cursor bar, and `size` is
 /// the side of the square 64-unit brand grid in points (the mark itself fills ~89% of it).
-/// On navy surfaces pass `Color::WHITE` with [`brand_azure_bright`]; on light surfaces pass
+/// Every mark site in the app sits on navy (the always-navy sidebar and the onboarding/unlock
+/// field), so pass `Color::WHITE` with [`brand_azure_bright`]; on light surfaces pass
 /// [`brand_navy`] with [`brand_azure`]. Widths stay in points, so the 8.5-unit stroke scales
 /// with `size` exactly like the SVG.
 #[must_use]

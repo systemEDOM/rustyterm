@@ -436,8 +436,9 @@ pub fn chip(t: &Palette, key: &str, label: &str, selected: bool) -> El {
         } else {
             Color::TRANSPARENT
         })
+        // 0.18 (not 0.20) keeps the selected sky label ≥ 4.5:1 on the brand-navy sidebar wash.
         .hover_fill(if selected {
-            t.accent.alpha(0.2)
+            t.accent.alpha(0.18)
         } else {
             t.hover
         })

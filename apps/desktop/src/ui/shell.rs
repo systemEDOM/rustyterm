@@ -6,7 +6,7 @@ use std::hash::{Hash, Hasher};
 use rune::tok::motion;
 use rune::{Align, Color, Cursor, El, ScrollSpec, Tx, col, el, memo, row, text};
 
-use crate::icons::{Icon, brand_azure, brand_azure_bright, brand_mark, brand_navy, icon};
+use crate::icons::{Icon, brand_azure_bright, brand_mark, icon};
 use crate::live_dnd::{self, DropHover};
 use crate::live_updater::{
     UpdatePhase, restart_blocked_reason, restart_confirm_message, strip_visible,
@@ -88,6 +88,8 @@ pub fn workspace_view(s: &AppState, t: &Palette, width: f32) -> El {
 // ---------------------------------------------------------------------------------------------
 
 fn sidebar(s: &AppState, t: &Palette) -> El {
+    // The rail is brand navy in every theme; only its subtree gets the sidebar palette.
+    let t = &t.sidebar();
     col()
         .key("sidebar")
         .role("complementary")
@@ -106,12 +108,8 @@ fn sidebar(s: &AppState, t: &Palette) -> El {
 }
 
 fn sidebar_header(_s: &AppState, t: &Palette) -> El {
-    // Light sidebar: navy loop + electric azure cursor. Dark navy shell: white loop + bright azure.
-    let mark = if t.dark {
-        brand_mark(Color::WHITE, brand_azure_bright(), 28.0)
-    } else {
-        brand_mark(brand_navy(), brand_azure(), 28.0)
-    };
+    // Brand navy in both themes: white loop + bright azure cursor (never #0061FF on navy).
+    let mark = brand_mark(Color::WHITE, brand_azure_bright(), 28.0);
     row()
         .key("sidebar-header")
         .w_full()
@@ -413,6 +411,7 @@ fn host_row(s: &AppState, t: &Palette, host: &Host) -> El {
         let edit_key = format!("edit-{label}");
         let edit_label = format!("Edit {label}");
         let edit_key_handler = edit_key.clone();
+        let tick_key = format!("tick-{label}");
 
         let dot_el = if connected {
             dot(t.success, 8.0)
@@ -455,8 +454,9 @@ fn host_row(s: &AppState, t: &Palette, host: &Host) -> El {
         } else {
             Color::TRANSPARENT
         };
+        // 0.18 keeps sky text/icons at ≥ 4.5:1 on the selected wash over brand navy.
         let hover = if focused_here {
-            t.accent.alpha(0.19)
+            t.accent.alpha(0.18)
         } else {
             t.hover
         };
@@ -501,6 +501,16 @@ fn host_row(s: &AppState, t: &Palette, host: &Host) -> El {
             )
             .child(star)
             .child(edit)
+            // Signal tick: 2 pt bright-azure bar on the selected row (brand "prompt" mark).
+            // Last child so the existing children keep their tree paths; pinned at the left edge.
+            .children(focused_here.then(|| {
+                el().key(tick_key)
+                    .pin(Some(0.0), Some(9.0), None, Some(9.0))
+                    .w(2.0)
+                    .radius(1.0)
+                    .fill(t.accent)
+                    .a11y_hidden()
+            }))
     })
 }
 

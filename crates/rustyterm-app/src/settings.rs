@@ -49,7 +49,7 @@ pub struct AppSettings {
 impl Default for AppSettings {
     fn default() -> Self {
         Self {
-            theme: ThemePreference::Dark,
+            theme: ThemePreference::System,
             terminal_font_family: DEFAULT_FONT_FAMILY.to_owned(),
             terminal_font_size: DEFAULT_FONT_SIZE,
             scrollback_lines: DEFAULT_SCROLLBACK,
@@ -110,6 +110,7 @@ mod tests {
         assert_eq!(settings, AppSettings::default());
         assert!(settings.lock_disconnects_sessions);
         assert_eq!(settings.auto_lock_minutes, 15);
+        assert_eq!(settings.theme, ThemePreference::System);
         assert_eq!(settings.terminal_font_family, "JetBrains Mono");
         assert!(settings.check_updates_on_startup);
         assert!(settings.auto_download_updates);
@@ -140,6 +141,7 @@ mod tests {
         assert!(!opt_out.check_updates_on_startup);
         assert!(!opt_out.auto_download_updates);
         assert!(opt_out.restore_workspace);
+        assert_eq!(opt_out.theme, ThemePreference::System);
     }
 
     #[test]

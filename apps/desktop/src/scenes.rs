@@ -257,6 +257,8 @@ pub fn keychain_import(s: &mut AppState) {
 
 pub fn settings(s: &mut AppState) {
     let s = reset(s);
+    // The live default: System follows the OS for the rest of the UI; the sidebar stays navy.
+    s.settings.theme = ThemePref::System;
     s.open_settings("tool-settings");
 }
 

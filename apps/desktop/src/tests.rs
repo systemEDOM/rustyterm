@@ -1840,6 +1840,233 @@ fn light_scene_renders_and_timer_rests_when_idle() {
 }
 
 // =============================================================================================
+// Theme: brand-navy sidebar, System preference
+// =============================================================================================
+
+fn luminance(c: rune::Color) -> f32 {
+    0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b
+}
+
+fn contrast(a: rune::Color, b: rune::Color) -> f32 {
+    let (la, lb) = (luminance(a), luminance(b));
+    let (hi, lo) = if la >= lb { (la, lb) } else { (lb, la) };
+    (hi + 0.05) / (lo + 0.05)
+}
+
+/// Mirrors the renderer's gamma-space compositing of a translucent fill over an opaque one.
+fn over(top: rune::Color, bottom: rune::Color) -> rune::Color {
+    fn decode(s: f32) -> f32 {
+        if s <= 0.04045 {
+            s / 12.92
+        } else {
+            ((s + 0.055) / 1.055).powf(2.4)
+        }
+    }
+    let [tr, tg, tb, ta] = top.premul_srgb(1.0);
+    let [br, bg, bb, _] = bottom.premul_srgb(1.0);
+    let k = 1.0 - ta;
+    rune::Color {
+        r: decode(tr + br * k),
+        g: decode(tg + bg * k),
+        b: decode(tb + bb * k),
+        a: 1.0,
+    }
+}
+
+#[test]
+fn sidebar_palette_is_brand_navy_in_both_themes() {
+    use crate::theme::Palette;
+    use rune::Color;
+
+    let dark = Palette::new(true);
+    let light = Palette::new(false);
+    let sd = dark.sidebar();
+    let sl = light.sidebar();
+    // The rail is identical in Noche and Día: same brand navy, text, accents and states.
+    macro_rules! same {
+        ($($field:ident),+ $(,)?) => {
+            $(assert_eq!(sd.$field, sl.$field, "sidebar.{} must not depend on the theme", stringify!($field));)+
+        };
+    }
+    same!(
+        bg,
+        panel,
+        raised,
+        raised_2,
+        bar,
+        hairline,
+        hairline_soft,
+        overlay_border,
+        text,
+        text_soft,
+        muted,
+        faint,
+        disabled,
+        accent,
+        accent_ink,
+        accent_soft,
+        accent_line,
+        accent_text,
+        success,
+        success_soft,
+        success_text,
+        danger,
+        danger_ink,
+        danger_soft,
+        danger_text,
+        warning,
+        warning_soft,
+        warning_text,
+        focus,
+        hover,
+        press,
+        input_bg,
+        kbd_bg,
+        scrim,
+        shadow,
+        shadow_soft,
+    );
+    assert!(
+        sd.dark && sl.dark,
+        "shared widgets treat the navy rail as a dark surface"
+    );
+    // Brand tokens on the rail itself.
+    assert_eq!(
+        sd.bg,
+        Color::srgb_u8(0x00, 0x34, 0x73),
+        "brand navy #003473"
+    );
+    assert_eq!(sd.text, Color::srgb_u8(0xF2, 0xF7, 0xFF));
+    assert_eq!(sd.accent, Color::srgb_u8(0x5A, 0xA2, 0xFF));
+    assert_eq!(sd.accent_text, Color::srgb_u8(0x8F, 0xBC, 0xFF));
+    assert_eq!(sd.focus, Color::srgb_u8(0x8F, 0xBC, 0xFF));
+    // The rest of the UI still switches between Noche and Día.
+    assert_ne!(dark.bg, light.bg);
+    assert_ne!(dark.panel, light.panel);
+    assert_ne!(dark.text, light.text);
+    assert_ne!(dark.accent, light.accent);
+    assert_ne!(dark.focus, light.focus);
+    assert!(dark.dark && !light.dark);
+    // The rail is clearly distinct from the dark canvas next to it.
+    assert!(
+        contrast(sd.bg, dark.bg) > 1.3,
+        "brand navy separates from the Noche canvas"
+    );
+    assert!(
+        contrast(sd.bg, light.bg) > 10.0,
+        "brand navy separates from the Día canvas"
+    );
+}
+
+#[test]
+fn sidebar_palette_meets_wcag_aa_contrast_on_brand_navy() {
+    use crate::theme::Palette;
+
+    let s = Palette::new(true).sidebar();
+    // Body and metadata text tiers.
+    assert!(contrast(s.text, s.bg) >= 7.0, "primary text");
+    assert!(contrast(s.text_soft, s.bg) >= 4.5, "secondary text");
+    assert!(contrast(s.muted, s.bg) >= 4.5, "muted text and icons");
+    assert!(contrast(s.faint, s.bg) >= 4.5, "counts");
+    // Search field: placeholder, icon, chip.
+    assert!(contrast(s.faint, s.input_bg) >= 4.5, "search placeholder");
+    assert!(contrast(s.muted, s.input_bg) >= 4.5, "search icon");
+    assert!(contrast(s.muted, s.kbd_bg) >= 4.5, "keyboard chip");
+    // Selected row, chip and active tool: sky text over the accent wash, plus its border.
+    let selected = over(s.accent_soft, s.bg);
+    assert!(
+        contrast(s.accent_text, selected) >= 4.5,
+        "selected sky text"
+    );
+    assert!(contrast(s.muted, selected) >= 4.5, "selected metadata");
+    assert!(contrast(s.text, selected) >= 7.0, "selected label");
+    assert!(
+        contrast(over(s.accent_line, s.bg), s.bg) >= 3.0,
+        "selected border"
+    );
+    // Hover and press states keep text readable.
+    let hovered = over(s.hover, s.bg);
+    assert!(contrast(s.muted, hovered) >= 4.5, "muted text on hover");
+    assert!(contrast(s.muted, s.press) >= 4.5, "muted text on press");
+    let chip_hover = over(s.accent.alpha(0.18), s.bg);
+    assert!(
+        contrast(s.accent_text, chip_hover) >= 4.5,
+        "selected chip hover"
+    );
+    // Primary action on the rail: ink on bright azure.
+    assert!(
+        contrast(s.accent_ink, s.accent) >= 4.5,
+        "primary button label"
+    );
+    // Status dots and the focus ring are non-text UI (>= 3:1).
+    assert!(contrast(s.success, s.bg) >= 3.0, "connected dot");
+    assert!(contrast(s.accent, s.bg) >= 3.0, "connecting dot");
+    assert!(contrast(s.faint, s.bg) >= 3.0, "offline dot");
+    assert!(contrast(s.focus, s.bg) >= 3.0, "focus ring on the rail");
+    assert!(
+        contrast(s.focus, s.input_bg) >= 3.0,
+        "focus ring on the search field"
+    );
+    assert!(
+        contrast(s.focus, selected) >= 3.0,
+        "focus ring on a selected row"
+    );
+    assert!(contrast(s.danger_text, s.bg) >= 4.5, "danger text");
+    assert!(contrast(s.warning_text, s.bg) >= 4.5, "warning text");
+}
+
+#[test]
+fn theme_preference_resolves_light_dark_and_system() {
+    let mut s = AppState::demo();
+    assert_eq!(
+        s.settings.theme,
+        ThemePref::Dark,
+        "demo scenes stay deterministic"
+    );
+    assert!(
+        crate::resolved_dark(&s, false),
+        "Dark pins the dark palette"
+    );
+    assert!(crate::resolved_dark(&s, true));
+    s.settings.theme = ThemePref::Light;
+    assert!(
+        !crate::resolved_dark(&s, true),
+        "Light pins the light palette"
+    );
+    assert!(!crate::resolved_dark(&s, false));
+    s.settings.theme = ThemePref::System;
+    assert!(crate::resolved_dark(&s, true), "System follows a dark OS");
+    assert!(
+        !crate::resolved_dark(&s, false),
+        "System follows a light OS"
+    );
+
+    // The Settings scene shows the System option selected (live default) and renders in both
+    // OS appearances without depending on the demo default.
+    let mut s = AppState::demo();
+    scenes::settings(&mut s);
+    assert_eq!(s.settings.theme, ThemePref::System);
+    for system_dark in [true, false] {
+        let mut state = AppState::demo();
+        scenes::settings(&mut state);
+        let mut rt = App::new(spec())
+            .with_state(state)
+            .headless_runtime(SIZE, Env::new(system_dark, 1.0));
+        rt.frame(DT);
+        assert!(rt.find("settings-dialog").is_some());
+        assert!(rt.find("seg-system").is_some());
+        assert_eq!(rt.state.settings.theme, ThemePref::System);
+        // Simulated live OS flip (Rune turns WM_SETTINGCHANGE / ThemeChanged into
+        // Runtime::set_system_dark, which dirties the view and its memos).
+        rt.set_system_dark(!system_dark);
+        rt.frame(DT);
+        assert_eq!(rt.env().system_dark, !system_dark);
+        assert!(rt.find("settings-dialog").is_some());
+        assert_eq!(rt.state.settings.theme, ThemePref::System);
+    }
+}
+
+// =============================================================================================
 // Live mode: real AppService against a temporary data directory
 // =============================================================================================
 //
@@ -2199,6 +2426,11 @@ mod live {
             .expect("create vault");
         let state = AppState::live_with_service(Arc::clone(&vault.service));
         assert_eq!(state.mode, AppMode::Unlocked);
+        assert_eq!(
+            state.settings.theme,
+            ThemePref::System,
+            "fresh vaults default to System: the rest of the UI follows the OS"
+        );
         let mut rt = live_runtime(state);
         rt.frame(0.0);
         assert!(rt.find("workspace").is_some());
@@ -2478,6 +2710,11 @@ mod live {
         assert!(!saved.lock_disconnects_sessions);
         assert!(!saved.restore_workspace);
         assert!(!saved.confirm_snippet_run);
+        // System round-trips through the service as "system" (follows the OS).
+        rt.click("seg-system");
+        rt.frame(DT);
+        assert_eq!(rt.state.settings.theme, ThemePref::System);
+        assert_eq!(vault.service.settings().theme, ThemePreference::System);
         // Restore UX defaults for the remaining assertions, then close.
         rt.click("seg-30");
         rt.frame(DT);
