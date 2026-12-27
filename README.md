@@ -10,6 +10,12 @@ A local-first, open-source SSH workspace for Windows: hosts, keys, an encrypted 
 > Vault cryptography has not had an external audit; **do not use RustyTerm for production secrets yet.**
 > The core libraries (vault, SSH/SFTP/forwarding, terminal engine, application service, updater) are implemented and tested; the Rune desktop app in `apps/desktop` runs them in live mode (the synthetic demo scenes remain behind `--scene`/`RUSTYTERM_DEMO=1` for headless evidence). See [PLAN.md](PLAN.md) for live task status and evidence.
 
+## Promo video
+
+[![RustyTerm promo video — click to watch](docs/assets/promo-video.png)](https://github.com/systemEDOM/rustyterm/raw/main/branding/video/rustyterm-promo.mp4)
+
+**▶ Watch the 27-second promo (MP4)** — English voiceover (Kokoro `am_eric`, local open neural voice) and an original score, 1920×1080 at 60 fps, with all on-screen copy in English and the **by OmSoft** credit. Source, voice assets and re-render guide live in [`branding/video/`](branding/video/); the video is promo-only and is not part of the app build or packaging.
+
 ## Features (v0.2 scope — in development)
 
 Everything listed here is part of the v0.2 "Workspace" target; see [PLAN.md](PLAN.md) for the per-capability status and test evidence.
