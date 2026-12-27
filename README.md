@@ -80,7 +80,7 @@ Windows 10/11 x64 is the primary platform; CI also builds Linux x64 packages (`.
 
 ## Download and install
 
-Release builds are produced by the [Release workflow](.github/workflows/release.yml) from a `vX.Y.Z` tag and attached to the GitHub Release (no release has been cut yet while v0.2 is in development). Every release ships `SHA256SUMS.txt` (SHA-256 for every asset except itself and its signature) and the detached Ed25519 signature `SHA256SUMS.txt.sig`.
+Release builds are produced by the [Release workflow](.github/workflows/release.yml) from a `vX.Y.Z` tag and attached to the GitHub Release; the current release is **`v0.2.0`** ([releases](https://github.com/systemEDOM/rustyterm/releases/tag/v0.2.0)). Every release ships `SHA256SUMS.txt` (SHA-256 for every asset except itself and its signature) and the detached Ed25519 signature `SHA256SUMS.txt.sig`.
 
 | Platform | Asset | Notes |
 |---|---|---|

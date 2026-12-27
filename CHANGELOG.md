@@ -5,14 +5,14 @@ All notable changes to RustyTerm are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-> **v0.2.0 has not been released.** `[Unreleased]` lists what has landed on
-> `main`; `[0.2.0] - TBD` lists the planned v0.2 "Workspace" scope and is
-> marked *in development* until the release is tagged. Live task status and
-> evidence are in [PLAN.md](PLAN.md).
+> **v0.2.0** was released on 2026-12-26. `[Unreleased]` tracks changes after
+> that release; live task status and evidence are in [PLAN.md](PLAN.md).
 
 ## [Unreleased]
 
-### Added (in development)
+## [0.2.0] - 2026-12-26
+
+### Added
 
 - English promo video with voiceover and a slightly more energetic original score: `branding/video/rustyterm-promo.mp4` (27.267 s, 1636 frames, 1920×1080 60 fps H.264 High, AAC-LC stereo 48 kHz, −14.03 LUFS / −1.60 dBTP, 8,373,711 B); v2 visuals/copy/cuts and the reverse-reverb transition tones are unchanged (frames pixel-identical). Male English narration (`edge-tts` `en-US-GuyNeural`, +28%) delivers seven lines timed to the sections, mixed over the score with ~6 dB lookahead ducking; the score adds a four-on-the-floor kick, stronger backbeat/hats/bass and ~+1 LU presence. Source, narration WAVs/script (`source/voice/`) and re-render guide live under `branding/video/`; promo-only, not referenced by the build or packaging (voice is synthetic Edge TTS with a licence caveat documented in the README).
 - Release and repository supply-chain hardening (ADR-0011): every third-party GitHub Action in `ci.yml`, `security.yml`, `codeql.yml` and `release.yml` is pinned to a full commit SHA with a version comment, every checkout uses `persist-credentials: false`, and release build jobs use no shared Rust cache; the Windows release job installs official Inno Setup 6.7.4 after verifying its pinned SHA-256. `publish` signs `SHA256SUMS.txt`, verifies the manifest with `sha256sum -c` and the 64-byte signature, attests SLSA build provenance (`actions/attest-build-provenance`, verifiable with `gh attestation verify`), creates a **draft** release (prerelease tags stay prerelease and never become latest; stable tags become latest) and only then publishes with `gh release edit --draft=false`. `scripts/sign-release.mjs` no longer accepts any public-key environment override. `scripts/setup-github-repo.ps1` (dry-run by default, `-Apply` gated) configures immutable releases, private vulnerability reporting, Dependabot alerts + automated security updates, secret scanning + push protection, least-privilege Actions permissions, the protected `release` environment (required reviewer, `v*` tag deployment policy, `UPDATE_SIGNING_KEY` from the offline key file without printing it) and rulesets for `main` and release tags; `.github/CODEOWNERS` and a CodeQL Rust workflow (`build-mode: none`) were added. Creating/pushing the public repository, tagging and running the setup script remain human checkpoints.
@@ -53,46 +53,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Notes
 
-- Library crates (`core`, `vault`, `terminal`, `ssh`, `app`, `updater`) are implemented with unit, integration, property and end-to-end tests; `apps/desktop` runs the real backend in live mode (demo scenes remain for `--scene`/`RUSTYTERM_DEMO=1`). Known gaps: host-key mismatch replace flow (delete in Known hosts + reconnect instead), quick connect for unsaved hosts saves the host first, SFTP local pane is read-only, SFTP tabs are not persisted, updater download shows indeterminate progress, and the staged-update restart strip is covered by tests (no signed release exists yet). See `PLAN.md` for commands and evidence.
-
-## [0.2.0] - TBD
-
-Planned "Workspace" release. **Everything below is in development and not yet
-shipped**; the release is tagged only when every item is implemented or
-explicitly marked as not shipped, with evidence in `PLAN.md`.
-
-### Added (planned — in development)
-
-- **Encrypted vault:** local SQLite vault with migrations, field-level
-  XChaCha20-Poly1305 sealing with AAD, Argon2id-derived KEK wrapping a random
-  DEK, master-password change, auto-lock and manual lock, optional Windows
-  Credential Manager unlock.
-- **Hosts, keys and trust:** hosts, groups, tags, favorites, notes, snippets,
-  known hosts and forwarding rules; OpenSSH key import and Ed25519 key
-  generation; mandatory host-key verification with explicit TOFU and mismatch
-  blocking.
-- **Terminal:** tabs and split panes, UTF-8/wide characters, 256-color and
-  24-bit color, alternate screen, capped scrollback, selection, copy/paste with
-  bracketed paste, key encoding.
-- **Import / export:** encrypted-by-default `rustyterm-export` v1 envelope,
-  explicit-warning plaintext export, import wizard with secret-free preview
-  (New/Replace/Skip/Conflict), natural-key matching, caps, single-transaction
-  apply; basic OpenSSH config import.
-- **v0.2 workspace:** horizontal/vertical split panes, workspace restore (panes
-  restore disconnected), SFTP dual-pane client with progress/cancel and
-  `.part`-then-rename writes, jump-host chains with per-hop verification, local
-  port forwarding (`-L`) with non-loopback exposure warning.
-- **Rune desktop UI** pinned to a reviewed revision under the ADR-0002 gate,
-  with headless snapshot/tree modes for evidence.
-- **Stretch goals (only if they meet the security and quality bars):** dynamic
-  SOCKS5 forwarding (`-D`), opt-in encrypted session logs.
-
-### Notes
-
-- v0.2 binaries are unsigned; Windows SmartScreen may warn.
-- The vault cryptography has not had an external audit. Do not use v0.2 for
-  production secrets.
-- Host metadata in `vault.db` is stored in plaintext by design and documented.
+- Library crates (`core`, `vault`, `terminal`, `ssh`, `app`, `updater`) are implemented with unit, integration, property and end-to-end tests; `apps/desktop` runs the real backend in live mode (demo scenes remain for `--scene`/`RUSTYTERM_DEMO=1`). Known gaps: host-key mismatch replace flow (delete in Known hosts + reconnect instead), quick connect for unsaved hosts saves the host first, SFTP local pane is read-only, SFTP tabs are not persisted, and updater download shows indeterminate progress. The staged-update restart strip and signed update flow are covered by tests; the first signed release is published through the protected `release` workflow. See `PLAN.md` for commands and evidence.
 
 [Unreleased]: https://github.com/systemEDOM/rustyterm/compare/v0.2.0...HEAD
 [0.2.0]: https://github.com/systemEDOM/rustyterm/releases/tag/v0.2.0
