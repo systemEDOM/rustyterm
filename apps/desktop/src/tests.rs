@@ -2182,6 +2182,14 @@ mod live {
         }
     }
 
+    /// Runs a frame and, when Rune held a queued file drag/drop event because the tree was
+    /// stale that frame (`hold_files`), runs the follow-up frame that releases it. File events
+    /// queued while poll/layout changed the tree resolve against the rebuilt tree next frame.
+    fn file_frame(rt: &mut Runtime<AppState>) {
+        rt.frame(DT);
+        rt.frame(DT);
+    }
+
     /// Pumps `live_poll` (the same function Rune's poll hook calls) and frames until `done`.
     fn pump_live(
         rt: &mut Runtime<AppState>,
@@ -5272,12 +5280,15 @@ mod live {
         rt.update(move |s, _| s.enter_live_sftp(host));
         rt.frame(DT);
         // Loopback port 1 refuses fast: let the real connect attempt fail first, then inject a
-        // synthetic connected view (no server needed) so the panes render.
+        // synthetic connected view (no server needed) so the panes render. Wait also for the
+        // background local-directory listing, otherwise its arrival can dirty a later drag frame
+        // (Rune holds queued file events for one follow-up frame when the tree changed).
         assert!(
             pump_live(&mut rt, 20_000, |s| {
                 matches!(s.live_sftp_status(), SftpStatus::Error(_))
+                    && !s.local_listing_loading()
             }),
-            "the SFTP connect attempt fails on loopback port 1"
+            "the SFTP connect attempt fails on loopback port 1 and the local listing finishes"
         );
         let synthetic = SftpView {
             host_id: host,
@@ -5300,20 +5311,20 @@ mod live {
 
         // Hovering the remote pane with a regular file shows the accent hint; leaving clears it.
         rt.drag_files(vec![drop_file.clone()], Some(remote_at));
-        rt.frame(DT);
+        file_frame(&mut rt);
         assert_eq!(rt.state.live_ui.drop_hover, DropHover::Sftp);
         assert!(
             rt.find("sftp-drop-hint").is_some(),
             "the drop hint shows over the remote pane while dragging"
         );
         rt.drag_files_leave();
-        rt.frame(DT);
+        file_frame(&mut rt);
         assert_eq!(rt.state.live_ui.drop_hover, DropHover::None);
         assert!(rt.find("sftp-drop-hint").is_none());
 
         // The local pane is not a drop target: a .txt falls through to the window (ignored).
         rt.drag_files(vec![drop_file.clone()], Some(local_at));
-        rt.frame(DT);
+        file_frame(&mut rt);
         assert_eq!(
             rt.state.live_ui.drop_hover,
             DropHover::None,
@@ -5321,14 +5332,14 @@ mod live {
         );
         assert!(rt.find("sftp-drop-hint").is_none());
         rt.drag_files_leave();
-        rt.frame(DT);
+        file_frame(&mut rt);
 
         // Dropping a folder skips it with the folder-transfer toast.
         rt.drag_files(vec![drop_folder.clone()], Some(remote_at));
-        rt.frame(DT);
+        file_frame(&mut rt);
         assert_eq!(rt.state.live_ui.drop_hover, DropHover::Sftp);
         rt.drop_files(vec![drop_folder.clone()], Some(remote_at));
-        rt.frame(DT);
+        file_frame(&mut rt);
         assert!(
             rt.state.toasts.iter().any(|t| t.text == FOLDER_DROP_TOAST),
             "folder drop toast: {:?}",
@@ -5353,7 +5364,7 @@ mod live {
         rt.frame(DT);
         let blank_at = rt.find("sftp-blank").expect("blank state");
         rt.drop_files(vec![drop_file.clone()], Some(blank_at));
-        rt.frame(DT);
+        file_frame(&mut rt);
         assert!(
             rt.state
                 .toasts
@@ -5384,7 +5395,7 @@ mod live {
         let hint_key = format!("term-drop-hint-{tab_id}");
         let line_key = format!("term-drop-line-{tab_id}");
         rt.drag_files(vec![drop_file.clone(), drop_folder.clone()], Some(term_at));
-        rt.frame(DT);
+        file_frame(&mut rt);
         assert_eq!(rt.state.live_ui.drop_hover, DropHover::Terminal(tab_id));
         assert!(
             rt.find(&hint_key).is_some(),
@@ -5395,7 +5406,7 @@ mod live {
             "a thin accent line shows at the pane bottom"
         );
         rt.drop_files(vec![drop_file.clone(), drop_folder.clone()], Some(term_at));
-        rt.frame(DT);
+        file_frame(&mut rt);
         assert_eq!(rt.state.live_ui.drop_hover, DropHover::None);
         assert!(rt.find(&hint_key).is_none());
         assert!(
@@ -5417,19 +5428,19 @@ mod live {
         // Other files are ignored everywhere else: no highlight, no overlay, no toast.
         let toasts_before = rt.state.toasts.len();
         rt.drag_files(vec![drop_file.clone()], Some(sidebar_at));
-        rt.frame(DT);
+        file_frame(&mut rt);
         assert_eq!(rt.state.live_ui.drop_hover, DropHover::None);
         assert!(rt.find("drop-import-overlay").is_none());
         rt.drop_files(vec![drop_file.clone()], Some(sidebar_at));
-        rt.frame(DT);
+        file_frame(&mut rt);
         assert_eq!(rt.state.overlay, Overlay::None);
         assert_eq!(rt.state.toasts.len(), toasts_before);
         rt.drag_files_leave();
-        rt.frame(DT);
+        file_frame(&mut rt);
 
         // An export file highlights the window and opens the live Import wizard on Preview.
         rt.drag_files(vec![export_path.clone()], Some(sidebar_at));
-        rt.frame(DT);
+        file_frame(&mut rt);
         assert_eq!(rt.state.live_ui.drop_hover, DropHover::Import);
         assert!(
             rt.find("drop-import-overlay").is_some(),
@@ -5437,7 +5448,7 @@ mod live {
         );
         assert!(rt.find("drop-import-hint").is_some());
         rt.drop_files(vec![export_path.clone()], Some(sidebar_at));
-        rt.frame(DT);
+        file_frame(&mut rt);
         assert_eq!(rt.state.overlay, Overlay::ImportExport);
         assert_eq!(rt.state.live_ui.ie.mode, crate::live_ie::LiveIeMode::Import);
         assert!(
@@ -5468,11 +5479,11 @@ mod live {
         demo_rt.frame(0.0);
         let demo_toasts = demo_rt.state.toasts.len();
         demo_rt.drag_files(vec![export_path.clone()], Some((640.0, 300.0)));
-        demo_rt.frame(DT);
+        file_frame(&mut demo_rt);
         assert_eq!(demo_rt.state.live_ui.drop_hover, DropHover::None);
         assert!(demo_rt.find("drop-import-overlay").is_none());
         demo_rt.drop_files(vec![export_path.clone()], Some((640.0, 300.0)));
-        demo_rt.frame(DT);
+        file_frame(&mut demo_rt);
         assert_eq!(
             demo_rt.state.overlay,
             Overlay::None,
