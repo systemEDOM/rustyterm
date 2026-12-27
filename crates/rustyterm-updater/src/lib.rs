@@ -16,10 +16,12 @@
 //! 4. on the next process start, re-verifies `<exe>.new` against
 //!    `<exe>.new.meta` and swaps it into place ([`apply_on_startup`] /
 //!    [`apply_staged`]), relaunching via [`restart_into`];
-//! 5. keeps `<exe>.old` until [`confirm_healthy`] is called after the new
-//!    version has opened the vault successfully;
+//! 5. keeps `<exe>.old` until [`confirm_healthy`] is called for the same
+//!    version after it has opened the vault successfully, and rolls back to
+//!    `<exe>.old` via [`rollback_unconfirmed`] when a newly applied version
+//!    never reaches a confirmed unlock;
 //! 6. persists non-secret state (24 h check throttle, staged/failed/applied
-//!    versions) via [`state`].
+//!    versions, pending update and unconfirmed launch count) via [`state`].
 //!
 //! No secrets are handled here and nothing is logged. See the crate README and
 //! `docs/adr/0010-auto-updates-github-releases.md` for the release contract
@@ -48,8 +50,9 @@ pub use release::{
     GITHUB_LATEST_RELEASE_URL, MAX_NOTES_BYTES, UpdateCandidate, UpdaterConfig, check_for_update,
 };
 pub use stage::{
-    ApplyOutcome, apply_on_startup, apply_staged, cleanup_stale, confirm_healthy, ensure_writable,
-    meta_path, old_path, restart_into, stage_update, staging_path,
+    ApplyOutcome, apply_on_startup, apply_staged, broken_path, cleanup_stale, confirm_healthy,
+    ensure_writable, meta_path, old_path, restart_into, rollback_unconfirmed, stage_update,
+    staging_path,
 };
 pub use state::{
     CHECK_INTERVAL_SECS, UpdateState, check_due, load_state, record_checked, save_state,

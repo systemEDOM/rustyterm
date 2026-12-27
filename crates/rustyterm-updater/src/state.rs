@@ -5,7 +5,7 @@
 //! ignored so newer versions can add fields without breaking older ones.
 
 use std::ffi::OsString;
-use std::fs::{self, File};
+use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
@@ -33,6 +33,11 @@ pub struct UpdateState {
     pub failed_version: Option<String>,
     /// Version most recently applied on startup.
     pub applied_version: Option<String>,
+    /// Version that was applied and is awaiting a confirmed healthy unlock.
+    pub pending_version: Option<String>,
+    /// Number of unconfirmed launches of `pending_version` so far; used to
+    /// roll back a version that never reaches a confirmed unlock.
+    pub pending_launches: u32,
 }
 
 /// Loads updater state from `path`.
@@ -58,7 +63,9 @@ pub fn load_state(path: &Path) -> UpdateState {
 }
 
 /// Saves `state` to `path` atomically (`<path>.tmp` → rename), creating
-/// parent directories as needed.
+/// parent directories as needed. Any stale `<path>.tmp` is removed first and
+/// the temporary file is opened with `create_new`, so a planted symlink is
+/// never followed.
 ///
 /// # Errors
 ///
@@ -110,7 +117,10 @@ fn tmp_path(path: &Path) -> PathBuf {
 }
 
 fn write_synced(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    let mut file = File::create(path)?;
+    // Remove any stale entry first, then `create_new` refuses to follow a
+    // symlink planted at `path` in the meantime.
+    let _ = fs::remove_file(path);
+    let mut file = OpenOptions::new().write(true).create_new(true).open(path)?;
     file.write_all(bytes)?;
     file.sync_all()?;
     Ok(())
@@ -127,6 +137,8 @@ mod tests {
         assert_eq!(state.staged_version, None);
         assert_eq!(state.failed_version, None);
         assert_eq!(state.applied_version, None);
+        assert_eq!(state.pending_version, None);
+        assert_eq!(state.pending_launches, 0);
         assert_eq!(CHECK_INTERVAL_SECS, 86_400);
     }
 
@@ -143,6 +155,8 @@ mod tests {
             staged_version: Some("0.3.0".to_owned()),
             failed_version: Some("0.3.0-rc.1".to_owned()),
             applied_version: Some("0.2.0".to_owned()),
+            pending_version: Some("0.4.0".to_owned()),
+            pending_launches: 2,
         };
         save_state(&path, &state).expect("save state");
         assert_eq!(load_state(&path), state);
@@ -194,9 +208,55 @@ mod tests {
         assert_eq!(state.failed_version.as_deref(), Some("0.4.0"));
         assert_eq!(state.staged_version, None);
         assert_eq!(state.applied_version, None);
+        assert_eq!(state.pending_version, None);
+        assert_eq!(state.pending_launches, 0);
+
+        fs::write(
+            &path,
+            br#"{"pending_version":"0.5.0","pending_launches":2}"#,
+        )
+        .expect("write partial pending state");
+        let state = load_state(&path);
+        assert_eq!(state.pending_version.as_deref(), Some("0.5.0"));
+        assert_eq!(state.pending_launches, 2);
+        assert_eq!(state.last_checked_unix, None);
 
         fs::write(&path, b"{}").expect("write empty object");
         assert_eq!(load_state(&path), UpdateState::default());
+    }
+
+    #[test]
+    fn save_state_replaces_stale_temp_file() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("updater-state.json");
+        let tmp = tmp_path(&path);
+        fs::write(&tmp, b"stale-temp").expect("write stale temp");
+        let state = UpdateState {
+            last_checked_unix: Some(42),
+            ..UpdateState::default()
+        };
+        save_state(&path, &state).expect("save state");
+        assert_eq!(load_state(&path), state);
+        assert!(!tmp.exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn save_state_does_not_follow_planted_temp_symlink() {
+        use std::os::unix::fs::symlink;
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("updater-state.json");
+        let victim = dir.path().join("victim.txt");
+        fs::write(&victim, b"victim-bytes").expect("write victim");
+        symlink(&victim, tmp_path(&path)).expect("plant symlink");
+        let state = UpdateState {
+            last_checked_unix: Some(7),
+            ..UpdateState::default()
+        };
+        save_state(&path, &state).expect("save state");
+        assert_eq!(fs::read(&victim).expect("read victim"), b"victim-bytes");
+        assert_eq!(load_state(&path), state);
+        assert!(!tmp_path(&path).exists());
     }
 
     #[test]

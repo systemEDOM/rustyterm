@@ -30,8 +30,8 @@ use rune::Tx;
 use crate::backend::{
     AppService, ApplyOutcome, CurlTransport, HttpTransport, UpdateCandidate, UpdateError,
     UpdateState, UpdaterConfig, Version, apply_staged, check_due, check_for_update,
-    confirm_healthy, current_target, download_and_verify, ensure_writable, load_state,
-    record_checked, restart_into, save_state, sha256_hex, stage_update,
+    confirm_healthy, current_target, download_and_verify, ensure_writable, load_state, old_path,
+    record_checked, restart_into, rollback_unconfirmed, save_state, sha256_hex, stage_update,
 };
 use crate::state::*;
 use crate::terminal::ConnStatus;
@@ -176,8 +176,16 @@ pub enum UpdateDownloadOutcome {
 /// Result of an explicit `Restart now` apply.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum UpdateApplyOutcome {
-    Applied { version: String, exe: PathBuf },
-    Rejected { reason: String },
+    Applied {
+        version: String,
+        exe: PathBuf,
+        /// State file used to roll back when relaunching the installed
+        /// executable fails.
+        state_path: PathBuf,
+    },
+    Rejected {
+        reason: String,
+    },
 }
 
 /// What the UI should do after a check outcome was mapped onto the phase.
@@ -493,6 +501,39 @@ pub fn apply_apply_outcome(
     }
 }
 
+/// Recovery state after `restart_into` fails following an explicit `Restart now` apply.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RestartFailureRecovery {
+    /// The previous executable was restored over `current_exe`.
+    RolledBack,
+    /// `current_exe` is missing while `<exe>.old` still holds the previous version.
+    OldCopyAvailable,
+    /// The new executable is in place and an ordinary manual reopen should finish.
+    ManualReopen,
+}
+
+/// User-facing message when `restart_into` fails after an explicit `Restart now` apply.
+#[must_use]
+pub fn restart_failure_message(
+    error: &UpdateError,
+    recovery: RestartFailureRecovery,
+    exe: &Path,
+) -> String {
+    match recovery {
+        RestartFailureRecovery::RolledBack => format!(
+            "The update couldn't restart RustyTerm ({error}), so it was rolled back. RustyTerm is still on the previous version."
+        ),
+        RestartFailureRecovery::OldCopyAvailable => format!(
+            "The update couldn't restart RustyTerm ({error}), and the previous version is still at `{}` and must be copied back over `{}` to restore RustyTerm.",
+            old_path(exe).display(),
+            exe.display()
+        ),
+        RestartFailureRecovery::ManualReopen => format!(
+            "The update was installed, but RustyTerm couldn't restart itself ({error}). Close and reopen RustyTerm to finish."
+        ),
+    }
+}
+
 /// Why `Restart now` is unavailable right now, if it is. The transfer message is the tooltip
 /// required by ui-spec §5.15.
 #[must_use]
@@ -549,9 +590,12 @@ pub fn strip_visible(s: &AppState) -> bool {
 // Worker-thread entry points (no UI access; explicit arguments so tests are hermetic)
 // ---------------------------------------------------------------------------------------------
 
-/// Runs a release check. Automatic checks respect the 24 h throttle (`check_due`), record the
-/// attempt (`record_checked` + best-effort `save_state`) and treat offline/rate-limit as a silent
-/// skip. Manual checks always run and report every result.
+/// Runs a release check. Automatic checks respect the 24 h throttle (`check_due`) and treat
+/// offline/rate-limit as a silent skip. The check timestamp is recorded (`record_checked` +
+/// best-effort `save_state`) for completed API responses: `Ok(_)` or
+/// `InvalidRelease`/`AssetNotFound`/`InvalidUrl`/`TooLarge`. Only `Transport` and `RateLimited`
+/// (and pre-network target detection errors) remain retryable so the next automatic unlock
+/// retries them. Manual checks always run and report every result.
 #[must_use]
 pub fn run_update_check(
     http: &dyn HttpTransport,
@@ -564,14 +608,25 @@ pub fn run_update_check(
     if auto && !check_due(&state, now) {
         return UpdateCheckOutcome::Skipped;
     }
-    record_checked(&mut state, now);
-    let _ = save_state(state_path, &state);
     let target = match current_target() {
         Ok(target) => target,
         Err(err) => return classify_check_error(err, auto),
     };
     let config = UpdaterConfig::new(current_version);
-    match check_for_update(&config, target, http) {
+    let result = check_for_update(&config, target, http);
+    let completed = matches!(
+        &result,
+        Ok(_)
+            | Err(UpdateError::InvalidRelease(_)
+                | UpdateError::AssetNotFound(_)
+                | UpdateError::InvalidUrl
+                | UpdateError::TooLarge)
+    );
+    if completed {
+        record_checked(&mut state, now);
+        let _ = save_state(state_path, &state);
+    }
+    match result {
         Ok(Some(candidate)) => UpdateCheckOutcome::Candidate(candidate),
         Ok(None) => UpdateCheckOutcome::UpToDate,
         Err(err) => classify_check_error(err, auto),
@@ -610,8 +665,10 @@ pub fn run_update_download(
 }
 
 /// Explicit `Restart now` apply: clears `failed_version`, swaps the staged update into place and
-/// updates the persisted state. On any rejection or error `failed_version` is recorded so the
-/// next launch never retries the same broken update automatically.
+/// updates the persisted state. On success the applied version becomes the pending version with
+/// zero unconfirmed launches (`staged_version`/`failed_version` cleared), so the next unlock
+/// confirms it healthy or startup rolls it back. On any rejection or error `failed_version` is
+/// recorded so the next launch never retries the same broken update automatically.
 #[must_use]
 pub fn run_update_apply(
     exe: &Path,
@@ -628,10 +685,13 @@ pub fn run_update_apply(
             state.staged_version = None;
             state.failed_version = None;
             state.applied_version = Some(version.clone());
+            state.pending_version = Some(version.clone());
+            state.pending_launches = 0;
             let _ = save_state(state_path, &state);
             UpdateApplyOutcome::Applied {
                 version,
                 exe: exe.to_path_buf(),
+                state_path: state_path.to_path_buf(),
             }
         }
         Ok(ApplyOutcome::Rejected { reason }) => {
@@ -642,6 +702,12 @@ pub fn run_update_apply(
             &mut state,
             staged_version,
             "no staged update was found".to_owned(),
+        ),
+        Ok(ApplyOutcome::RolledBack { version }) => record_apply_failure(
+            state_path,
+            &mut state,
+            staged_version,
+            format!("the update to {version} was rolled back because it did not start correctly"),
         ),
         Err(err) => record_apply_failure(state_path, &mut state, staged_version, err.to_string()),
     }
@@ -659,11 +725,13 @@ fn record_apply_failure(
 }
 
 /// Called on the unlock job thread after a successful `create_vault`, `unlock` or
-/// `unlock_with_remembered_device`: best-effort removes `<exe>.old` and clears `failed_version`
-/// (`confirm_healthy` never fails). Runs off the UI thread.
+/// `unlock_with_remembered_device`: when `pending_version` matches the running version,
+/// best-effort removes `<exe>.old`, clears the pending/failed markers and cleans stale files
+/// (`confirm_healthy` never fails); otherwise it only cleans stale files and keeps `.old`. Runs
+/// off the UI thread.
 pub(crate) fn confirm_healthy_after_unlock(service: &AppService) {
     if let Ok(exe) = std::env::current_exe() {
-        confirm_healthy(&exe, &service.paths().updater_state_file());
+        confirm_healthy(&exe, CURRENT_VERSION, &service.paths().updater_state_file());
     }
 }
 
@@ -902,13 +970,25 @@ impl AppState {
 
     fn live_apply_restart_outcome(&mut self, outcome: UpdateApplyOutcome) {
         match outcome {
-            UpdateApplyOutcome::Applied { exe, .. } => match restart_into(&exe) {
+            UpdateApplyOutcome::Applied {
+                exe, state_path, ..
+            } => match restart_into(&exe) {
                 Ok(()) => std::process::exit(0),
                 Err(err) => {
                     self.live_ui.updater.active = None;
-                    let message = format!(
-                        "The update was installed, but RustyTerm couldn't restart itself ({err}). Close and reopen RustyTerm to finish."
-                    );
+                    let rolled_back = rollback_unconfirmed(&exe, &state_path);
+                    let recovery = if rolled_back {
+                        RestartFailureRecovery::RolledBack
+                    } else {
+                        let old_is_file = std::fs::symlink_metadata(old_path(&exe))
+                            .is_ok_and(|metadata| metadata.file_type().is_file());
+                        if old_is_file {
+                            RestartFailureRecovery::OldCopyAvailable
+                        } else {
+                            RestartFailureRecovery::ManualReopen
+                        }
+                    };
+                    let message = restart_failure_message(&err, recovery, &exe);
                     self.live_ui.updater.phase = UpdatePhase::Error {
                         message: message.clone(),
                     };

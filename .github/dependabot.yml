@@ -26,8 +26,10 @@ updates:
           - minor
           - patch
 
-  # GitHub Actions used by ci.yml and security.yml. Pinned by major tag today;
-  # moving to commit SHAs is a tracked supply-chain follow-up.
+  # GitHub Actions used by all workflows (ci.yml, security.yml, release.yml,
+  # codeql.yml). Every action is pinned to a full 40-character commit SHA with
+  # the version kept in a trailing comment; Dependabot keeps the SHA and the
+  # version comment updated together.
   - package-ecosystem: github-actions
     directory: /
     schedule:

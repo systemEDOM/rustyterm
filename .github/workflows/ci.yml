@@ -24,17 +24,20 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      # Third-party actions are pinned by major tag for now; moving to full
-      # commit SHAs is tracked as a supply-chain follow-up (ADR-0007).
-      - uses: actions/checkout@v4
+      # Third-party actions in this workflow are pinned to full commit SHAs
+      # with the version kept in comments (ADR-0007); Dependabot updates the
+      # SHA and comment together.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
 
       - name: Install Rust 1.101.0 (rustfmt, clippy)
-        uses: dtolnay/rust-toolchain@master
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
           toolchain: 1.101.0
           components: rustfmt, clippy
 
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
 
       # Rune is a GUI toolkit; clippy needs its system libraries available for
       # build scripts and pkg-config lookups on Linux. Revisit when the Rune
@@ -46,7 +49,7 @@ jobs:
             libxkbcommon0 libwayland-client0 libxkbcommon-dev libwayland-dev
 
       - name: Install cargo-deny
-        uses: taiki-e/install-action@v2
+        uses: taiki-e/install-action@fa9a24974447b01f323a039fb99616ba813a2037 # v2.91.10
         with:
           tool: cargo-deny
 
@@ -69,7 +72,9 @@ jobs:
       matrix:
         os: [windows-latest, ubuntu-latest]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
 
       - name: Install Linux desktop build dependencies
         if: runner.os == 'Linux'
@@ -79,11 +84,11 @@ jobs:
             libxkbcommon0 libwayland-client0 libxkbcommon-dev libwayland-dev
 
       - name: Install Rust 1.101.0
-        uses: dtolnay/rust-toolchain@master
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
           toolchain: 1.101.0
 
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
 
       # Windows CI uses the MSVC toolchain (GitHub's windows-latest image has
       # the C++ build tools and NASM). Local dev machines may use GNU; see

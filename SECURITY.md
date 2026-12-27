@@ -18,6 +18,18 @@ The vault cryptography has **not** had an external audit. The design and threat
 model are documented in [docs/security.md](docs/security.md); reports showing a
 gap between that document and the code are especially valuable.
 
+## Verifying releases
+
+Release artifacts are built in CI from a reviewed tag, signed with the offline
+release key (`SHA256SUMS.txt.sig`, Ed25519 over the exact `SHA256SUMS.txt`),
+verified before publishing, and published from a draft with build-provenance
+attestations. Immutable releases are enabled so published tags and assets
+cannot be changed. Release binaries in v0.2 are **not** Authenticode-signed or
+notarized (SmartScreen/Gatekeeper may warn). Once a release exists, verify a
+download with `SHA256SUMS.txt` + the embedded public key and
+`gh attestation verify <asset> --repo systemEDOM/rustyterm`. Never trust a
+manifest or binary from an unofficial mirror.
+
 ## Reporting a vulnerability
 
 **Do not open a public issue, pull request or discussion for a vulnerability.**

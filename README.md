@@ -92,7 +92,7 @@ Release builds are produced by the [Release workflow](.github/workflows/release.
 | Linux x64 | `rustyterm-<version>-linux-x64` | Raw binary (the updater payload). |
 | macOS (best effort) | `rustyterm-<version>-macos-<arch>.tar.gz` | Optional, unsigned `RustyTerm.app` bundle; not part of the v0.2 test matrix. Manual downloads only. |
 
-- Builds are **unsigned**: Windows SmartScreen may warn and macOS Gatekeeper blocks unsigned apps until you allow them. Verify downloads against `SHA256SUMS.txt` (Windows: `Get-FileHash <file> -Algorithm SHA256`; Linux/macOS: `sha256sum -c SHA256SUMS.txt` from the download directory).
+- Builds are **unsigned**: Windows SmartScreen may warn and macOS Gatekeeper blocks unsigned apps until you allow them. Verify downloads against `SHA256SUMS.txt` (Windows: `Get-FileHash <file> -Algorithm SHA256`; Linux/macOS: `sha256sum -c SHA256SUMS.txt` from the download directory) and its detached Ed25519 signature `SHA256SUMS.txt.sig`. Releases are published draft-first from CI only after manifest verification and build-provenance attestation, and are immutable once published; once a release exists you can also check provenance with `gh attestation verify <asset> --repo systemEDOM/rustyterm`.
 - Windows is the primary, manually smoke-tested platform; Linux x64 is built and tested by CI; macOS packaging is best effort.
 - Building and packaging locally is documented in [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
 
@@ -101,8 +101,8 @@ Release builds are produced by the [Release workflow](.github/workflows/release.
 RustyTerm can update itself from this repository's GitHub Releases on Windows x64 and Linux x64. `.deb` installs update through the package manager, and macOS updates are manual downloads.
 
 - **When it checks:** after you unlock the vault (never during onboarding or while locked), at most once every 24 hours, or when you choose "Check for updates" in Settings. It requests `https://api.github.com/repos/systemEDOM/rustyterm/releases/latest` and sends no vault data, identifiers or telemetry; turning off "Check for updates on startup" stops automatic checks completely.
-- **What it verifies:** a newer stable `vX.Y.Z` release; an asset matching your platform (`rustyterm-<version>-windows-x64.exe` or `rustyterm-<version>-linux-x64`) with an entry in `SHA256SUMS.txt`; `SHA256SUMS.txt.sig` as a valid Ed25519 signature over the exact checksum file using the release key embedded in the updater; and the downloaded payload's SHA-256. Anything else is rejected and nothing is staged.
-- **How it applies:** a verified update is staged next to the executable and applied when you restart RustyTerm or choose "Restart now"; it never restarts on its own. "Restart now" is disabled while transfers are running and asks before closing active sessions.
+- **What it verifies:** a newer stable `vX.Y.Z` release (prerelease/draft releases and non-stable tags are ignored); an asset matching your platform (`rustyterm-<version>-windows-x64.exe` or `rustyterm-<version>-linux-x64`) with an entry in `SHA256SUMS.txt`; `SHA256SUMS.txt.sig` as a valid Ed25519 signature over the exact checksum file using the release key embedded in the updater; and the downloaded payload's SHA-256. Anything else is rejected and nothing is staged.
+- **How it applies:** a verified update is staged next to the executable and applied when you restart RustyTerm or choose "Restart now"; it never restarts on its own. "Restart now" is disabled while transfers are running and asks before closing active sessions. A new version that does not complete a successful unlock after two launches is automatically rolled back to the previous executable, and a failed version is not retried automatically until you choose "Restart now" or stage a newer update. Offline or rate-limited checks do not consume the 24 h interval.
 - **When it cannot self-update:** installs in a non-writable folder (such as `/usr/bin` from the `.deb` package) and macOS show a link to the GitHub Release for a manual download instead.
 - **Settings:** "Check for updates on startup" and "Auto-download updates" (both on by default) plus a manual "Check for updates" action.
 
@@ -183,6 +183,7 @@ The **RustyTerm** identity — *the prompt that connects* — combines the deep 
 
 - Tagline: **Tu infraestructura, en tus manos.** · **Your infrastructure, in your hands.**
 - Credit: the app shows a quiet **by OmSoft** byline next to the RustyTerm wordmark in the sidebar header and the onboarding/unlock masthead.
+- Promo video: `branding/video/rustyterm-promo.mp4` — 27.3 s, English voiceover + original score (1080p60, promo-only, not part of the build or packaging).
 - Assets: `branding/logo-primary.svg` / `logo-dark.svg` (horizontal), `logo-lockup-vertical*.svg` (stacked), `logo-mark*.svg` (symbol), `icon-{512,256,128,64,32}.png` + `favicon.ico`, `brand-cover.svg/.png` (1200×630).
 - Tokens: `branding/tokens.json` (colors, light/dark UI + terminal palettes, type, spacing, radii, motion, app mapping) and the full guide in `branding/brand-guide.md`.
 

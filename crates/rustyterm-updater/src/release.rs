@@ -11,6 +11,8 @@
 //!   `SHA256SUMS.txt` bytes
 //!
 //! `<version>` is the tag without its leading `v` and without build metadata.
+//! Only stable `vMAJOR.MINOR.PATCH` release tags are accepted; drafts and
+//! prereleases are ignored before the tag is validated.
 
 use serde::Deserialize;
 
@@ -117,9 +119,12 @@ struct ReleaseAsset {
 /// Checks the configured GitHub release and returns a candidate when it is
 /// newer than `config.current_version` and has a payload for `target`.
 ///
-/// Drafts, prereleases and releases that are not newer than the running
-/// version yield `Ok(None)`. The API response is capped at [`API_MAX_BYTES`]
-/// and the API URL must be on `api.github.com`.
+/// Drafts and prereleases are ignored (`Ok(None)`). A release tag must be a
+/// strict stable `vMAJOR.MINOR.PATCH` tag (leading `v`, exactly three
+/// dot-separated non-empty ASCII-digit segments, no `-`/`+` suffix); any other
+/// tag is rejected with [`UpdateError::InvalidRelease`]. Releases that are not
+/// newer than the running version yield `Ok(None)`. The API response is capped
+/// at [`API_MAX_BYTES`] and the API URL must be on `api.github.com`.
 ///
 /// # Errors
 ///
@@ -128,7 +133,7 @@ struct ReleaseAsset {
 /// - [`UpdateError::InvalidUrl`] if an asset download URL is not on
 ///   `https://github.com/systemEDOM/rustyterm/releases/download/`;
 /// - [`UpdateError::InvalidRelease`] for malformed JSON, a missing/malformed
-///   tag, or an invalid `html_url`;
+///   tag, a non-stable release tag, or an invalid `html_url`;
 /// - [`UpdateError::AssetNotFound`] when the release lacks the payload,
 ///   checksums or checksums signature asset;
 /// - transport errors from `http`.
@@ -158,6 +163,11 @@ pub fn check_for_update(
     let tag = release
         .tag_name
         .ok_or_else(|| UpdateError::InvalidRelease("release is missing `tag_name`".to_owned()))?;
+    if !is_stable_release_tag(&tag) {
+        return Err(UpdateError::InvalidRelease(
+            "release tag is not a stable vMAJOR.MINOR.PATCH version".to_owned(),
+        ));
+    }
     let version = Version::parse(&tag)?;
     if version <= current {
         return Ok(None);
@@ -213,6 +223,24 @@ pub fn check_for_update(
         checksums_signature_url,
         size: asset.size,
     }))
+}
+
+/// `true` for strict stable release tags of the form `vMAJOR.MINOR.PATCH`:
+/// a leading `v`, exactly three non-empty ASCII-digit segments, and no
+/// `-prerelease` or `+build` suffix.
+fn is_stable_release_tag(tag: &str) -> bool {
+    let Some(rest) = tag.strip_prefix('v') else {
+        return false;
+    };
+    let mut parts = rest.split('.');
+    let (Some(major), Some(minor), Some(patch), None) =
+        (parts.next(), parts.next(), parts.next(), parts.next())
+    else {
+        return false;
+    };
+    [major, minor, patch]
+        .into_iter()
+        .all(|part| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit()))
 }
 
 fn validate_release_html_url(url: &str) -> Result<(), UpdateError> {

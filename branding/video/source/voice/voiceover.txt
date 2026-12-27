@@ -1,0 +1,12 @@
+# RustyTerm promo — voiceover script (v3)
+# Voice: Microsoft Edge online neural TTS, voice `en-US-GuyNeural`, rate +28% (via edge-tts 7.4.2).
+# One line per section, generated separately with `make_voice.py` (see README for commands).
+# Times are the film clock (cuts at beats 6, 12, 20, 28, 36, 44 of a 110 BPM grid).
+
+[1] 0.000-3.273 s (open)         | vo_1_open.wav        | starts 0.500 s  | "RustyTerm, by OmSoft."
+[2] 3.273-6.545 s (tagline)      | vo_2_tagline.wav     | starts 3.523 s  | "Your infrastructure, in your hands."
+[3] 6.545-10.909 s (security)    | vo_3_security.wav    | starts 6.795 s  | "A local vault keeps your keys and passwords sealed on your machine."
+[4] 10.909-15.273 s (connections)| vo_4_connections.wav | starts 11.159 s | "SSH, SFTP, jump hosts, and port forwarding, all in one workspace."
+[5] 15.273-19.636 s (files)      | vo_5_files.wav       | starts 15.523 s | "Drag files between your computer and the server, local to remote."
+[6] 19.636-24.000 s (appearance) | vo_6_appearance.wav  | starts 19.886 s | "Follow your system theme. The sidebar stays brand navy."
+[7] 24.000-27.267 s (close)      | vo_7_close.wav       | starts 24.250 s | "Open source. Local-first."

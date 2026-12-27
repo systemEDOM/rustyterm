@@ -238,17 +238,32 @@ fn main() {
     App::new(spec()).cpu_first(mode).run();
 }
 
-/// Startup self-replace: best-effort, never blocks or fails startup. Ignores `NoPending` and
-/// `Rejected` (a rejected staged update is handled by the next session's UI/state file).
+/// Startup self-replace: best-effort, never blocks or fails startup.
+///
+/// - `Applied`: relaunch the new executable and exit; if the spawn fails, roll
+///   back to the previous executable and keep starting this process (the old
+///   binary is still running in memory).
+/// - `RolledBack`: the previous executable was restored; relaunch it and exit
+///   on success. If the spawn fails, keep starting this process (the restored
+///   binary is already on disk and the next manual launch uses it).
+/// - `NoPending` / `Rejected`: nothing to relaunch.
 fn apply_staged_update_on_startup() {
     let Ok(exe) = std::env::current_exe() else {
         return;
     };
     let state_path = backend::AppPaths::discover().updater_state_file();
-    if let backend::ApplyOutcome::Applied { .. } =
-        backend::apply_on_startup(&exe, env!("CARGO_PKG_VERSION"), &state_path)
-    {
-        let _ = backend::restart_into(&exe);
-        std::process::exit(0);
+    match backend::apply_on_startup(&exe, env!("CARGO_PKG_VERSION"), &state_path) {
+        backend::ApplyOutcome::Applied { .. } => match backend::restart_into(&exe) {
+            Ok(()) => std::process::exit(0),
+            Err(_) => {
+                let _ = backend::rollback_unconfirmed(&exe, &state_path);
+            }
+        },
+        backend::ApplyOutcome::RolledBack { .. } => {
+            if backend::restart_into(&exe).is_ok() {
+                std::process::exit(0);
+            }
+        }
+        backend::ApplyOutcome::NoPending | backend::ApplyOutcome::Rejected { .. } => {}
     }
 }

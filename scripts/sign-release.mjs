@@ -15,21 +15,21 @@
 // where x is the base64url public key embedded in the updater
 // (`ZWLfhOmSGq_uHrHUoTYv_gq3lGK3MpjEJLwMDvVM0Cg`, the JWK form of
 // RELEASE_SIGNING_PUBKEY_HEX in crates/rustyterm-updater/src/verify.rs).
+// The expected public key is ALWAYS read from RELEASE_SIGNING_PUBKEY_HEX in
+// crates/rustyterm-updater/src/verify.rs and cross-checked against the
+// hardcoded JWK `x` (RELEASE_SIGNING_PUBKEY_X); there is no environment
+// override, so no variable can make the signer trust a different key.
 // It then signs the exact bytes of <SHA256SUMS.txt> with
 // `crypto.sign(null, bytes, key)` and writes the 64 raw signature bytes (not
 // hex, no envelope, no trailing newline) to <SHA256SUMS.txt.sig> by default.
 //
 // The script fails clearly when UPDATE_SIGNING_KEY is missing or malformed,
-// when the seed does not derive the embedded release public key, or when the
-// input is missing/empty. It never logs key material.
+// when the seed does not derive the embedded release public key, when the
+// embedded key and the hardcoded JWK x disagree, or when the input is
+// missing/empty. It never logs key material.
 //
 // Environment:
-//   UPDATE_SIGNING_KEY         unpadded base64url 32-byte Ed25519 release seed (required)
-//   UPDATE_SIGNING_PUBKEY_HEX  optional expected public key (64 lowercase hex);
-//                              tests only - the workflow never sets it. When
-//                              unset, the expected key is read from
-//                              RELEASE_SIGNING_PUBKEY_HEX in
-//                              crates/rustyterm-updater/src/verify.rs.
+//   UPDATE_SIGNING_KEY  unpadded base64url 32-byte Ed25519 release seed (required)
 //
 // Exit codes: 0 success, 1 failure, 2 usage error.
 
@@ -80,18 +80,9 @@ function parseSeedBase64url(raw) {
 }
 
 // Expected release public key, as 64-hex and as the JWK `x` (base64url).
+// Always read from the updater source and cross-checked against the hardcoded
+// JWK x; there is no environment override.
 function expectedReleaseKey() {
-  const override = (process.env.UPDATE_SIGNING_PUBKEY_HEX ?? '').trim().toLowerCase();
-  if (override) {
-    if (!/^[0-9a-f]{64}$/.test(override)) {
-      fail('UPDATE_SIGNING_PUBKEY_HEX must be 64 lowercase hex characters');
-    }
-    return {
-      hex: override,
-      x: Buffer.from(override, 'hex').toString('base64url'),
-      source: 'UPDATE_SIGNING_PUBKEY_HEX (tests only)',
-    };
-  }
   if (!existsSync(UPDATER_VERIFY_RS)) {
     fail(
       `embedded key source not found: ${UPDATER_VERIFY_RS}; run from a repository checkout`,

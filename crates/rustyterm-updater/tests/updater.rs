@@ -284,7 +284,7 @@ fn drafts_and_prereleases_are_skipped() {
 
 #[test]
 fn same_or_older_release_is_not_an_update() {
-    for tag in ["v0.2.0", "v0.1.9", "0.2.0"] {
+    for tag in ["v0.2.0", "v0.1.9"] {
         let http = MockHttp::new([(API_URL.to_owned(), release_json(tag, false, false, "", &[]))]);
         let result = check_for_update(&config(), WINDOWS, &http);
         assert!(matches!(result, Ok(None)), "tag {tag} should not be newer");
@@ -298,13 +298,21 @@ fn same_or_older_release_is_not_an_update() {
     // asset is reported (proving the version comparison passed).
     let result = check_for_update(&rc_config, WINDOWS, &http);
     assert!(matches!(result, Err(UpdateError::AssetNotFound(name)) if name == WINDOWS_ASSET));
+}
 
-    let http = MockHttp::new([(
-        API_URL.to_owned(),
-        release_json("v0.3.0-rc.1", false, false, "", &[]),
-    )]);
-    let result = check_for_update(&UpdaterConfig::new("0.3.0"), WINDOWS, &http);
-    assert!(matches!(result, Ok(None)));
+#[test]
+fn non_stable_release_tags_are_rejected() {
+    for tag in ["0.3.0", "v0.3.0-rc.1", "v0.3.0+build.1", "v0.3", "v0.3.0.1"] {
+        let http = MockHttp::new([(API_URL.to_owned(), release_json(tag, false, false, "", &[]))]);
+        let result = check_for_update(&config(), WINDOWS, &http);
+        match result {
+            Err(UpdateError::InvalidRelease(message)) => assert_eq!(
+                message, "release tag is not a stable vMAJOR.MINOR.PATCH version",
+                "tag {tag}"
+            ),
+            other => panic!("expected `{tag}` to be rejected, got {other:?}"),
+        }
+    }
 }
 
 #[test]

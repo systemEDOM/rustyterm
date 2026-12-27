@@ -1,0 +1,25 @@
+# CODEOWNERS — review owners for security- and release-sensitive paths.
+#
+# GitHub requests a review from the listed owner(s) on pull requests that
+# touch these paths. Enable "Require review from Code Owners" on the main
+# branch ruleset for this to be enforced before merge.
+#
+# Patterns are matched against repository-root-relative paths; the last
+# matching pattern wins, so keep more specific rules below general ones.
+
+# Cryptography, update verification and release signing.
+/crates/rustyterm-updater/    @systemEDOM
+/crates/rustyterm-vault/      @systemEDOM
+/scripts/sign-release.mjs     @systemEDOM
+
+# Packaging scripts and installer definitions.
+/scripts/package-windows.ps1  @systemEDOM
+/scripts/package-linux.sh     @systemEDOM
+/scripts/package-macos.sh     @systemEDOM
+/installers/                  @systemEDOM
+
+# CI workflows, dependency policy and supply-chain configuration.
+/.github/                     @systemEDOM
+/Cargo.toml                   @systemEDOM
+/Cargo.lock                   @systemEDOM
+/deny.toml                    @systemEDOM

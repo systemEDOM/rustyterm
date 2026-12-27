@@ -87,8 +87,12 @@ Event handling (`live_handle_event`):
 - **Onboarding / unlock / lock**: unchanged from Phase A (10+ char policy in both demo and live;
   background `create_vault`/`unlock`/`unlock_with_remembered_device`; "Unlock with Windows" when
   `remember_device_enabled()`; explicit lock calls `service.lock()` and wipes secrets/drafts).
-  After a successful create/unlock job the worker also runs `confirm_healthy(exe, state_path)`
-  (best-effort: removes `<exe>.old`, clears `failed_version`). Successful unlocks trigger the
+  After a successful create/unlock job the worker also runs
+  `confirm_healthy(exe, CURRENT_VERSION, state_path)` (best-effort: it first requires `exe` to be a
+  regular file; only when `pending_version` matches the running version does it remove `<exe>.old`
+  and clear `pending_version`/`pending_launches`/`failed_version`; unlocking an older version or
+  running with a missing executable keeps `.old`/`.broken` and the failed-version guard).
+  Successful unlocks trigger the
   automatic update check (`live_maybe_auto_check_updates`).
 - **Settings mapping**: `AppSettings` ↔ `SettingsState` for theme (`Dark`/`Light`/`System` ↔
   `ThemePreference`; new vaults default to `System`, which follows `cx.system_dark()` for the rest
@@ -274,10 +278,12 @@ notice).
   `classify_check_error`, `classify_download_error`) and unit-tested.
 - **Worker jobs** (`run_update_check`, `run_update_download`, `run_update_apply`):
   - Check: automatic checks load the state file and return `Skipped` when `!check_due(state, now)`;
-    otherwise they `record_checked` + best-effort `save_state` **before** calling
-    `check_for_update(UpdaterConfig::new(CURRENT_VERSION), current_target(), http)` (so at most one
-    automatic request per 24 h even when it fails). Manual checks skip the throttle and record the
-    check time too. `None` → `UpToDate`; `Some(candidate)` → `Candidate(candidate)`.
+    otherwise they call `check_for_update(UpdaterConfig::new(CURRENT_VERSION), current_target(), http)`
+    and record `last_checked_unix` + save state **only for completed API responses** (`Ok(_)` or
+    `InvalidRelease`/`AssetNotFound`/`InvalidUrl`/`TooLarge`). Automatic `Transport`/`RateLimited`
+    errors are silent skips and do not consume the 24 h throttle (the next unlock retries). Manual
+    checks skip the throttle and record the check time only on completion. `None` → `UpToDate`;
+    `Some(candidate)` → `Candidate(candidate)`.
     `UnsupportedPlatform` → `ManualDownload` (fallback URL `…/releases/latest`, no version).
     Automatic `Transport`/`RateLimited` → `SilentFailure` (phase `Idle`, no toast); manual ones →
     `Failed("Couldn't reach GitHub. Check your connection." / rate-limit message)` shown inline.
@@ -291,8 +297,14 @@ notice).
     + `Error` phase); automatic `Transport`/`RateLimited` → silent; other errors → `Error` (no
     toast).
   - Apply: clear `failed_version` + save → `apply_staged(exe, CURRENT_VERSION)`; `Applied` →
-    `applied_version`, `staged_version = None`; `Rejected`/`Err`/`NoPending` → `failed_version =
-    Some(version)` + save (best-effort).
+    `applied_version`, `pending_version`, `pending_launches = 0`, `staged_version = None` (and the
+    outcome carries `state_path` for restart-failure rollback); `RolledBack`/`Rejected`/`Err`/
+    `NoPending` → `failed_version = Some(version)` + save (best-effort).
+  - Startup apply (`main.rs`, live only): `Applied` → `restart_into(exe)` then exit; if that spawn
+    fails, call `rollback_unconfirmed(exe, state_path)` and continue on the old process.
+    `RolledBack` (an unconfirmed pending version hit `UNCONFIRMED_LAUNCH_LIMIT = 2`; `.old` was
+    restored) → relaunch the restored executable and exit on success; if the spawn fails, continue
+    this process (the restored executable is already on disk for the next manual launch).
 - **When checks run**: only `live_maybe_auto_check_updates` after a successful create/unlock job or
   a `Locked → Unlocked` `Vault` event (and only when `check_updates_on_startup` is on, the service
   exists and no update is staged). Never in demo, onboarding or while locked. Manual checks come
@@ -322,12 +334,17 @@ notice).
   `lock()`), stop the event bridge, take and drop the last `Arc<AppService>` (the worker also waits
   until `Weak::strong_count() == 0`, i.e. the bridge's temporary upgrade is gone, so SQLite is
   released), switch to the locked screen, then `run_update_apply` on the updater worker.
-  `Applied` → `restart_into(exe)` then `std::process::exit(0)`; `Rejected`/failure → danger toast
-  with the reason, `Error` phase, and `live_reacquire_service()` (`AppService::new` on the saved
-  `AppPaths`, bridge restarted, locked screen usable again).
+  `Applied { exe, state_path, .. }` → `restart_into(exe)` then `std::process::exit(0)`; if spawning
+  fails, call `rollback_unconfirmed(exe, state_path)` and choose a `RestartFailureRecovery` state:
+  `RolledBack` (previous executable restored), `OldCopyAvailable` (exe missing and `<exe>.old`
+  present → message says to copy it back), or `ManualReopen` (exe intact → close and reopen). Show
+  `restart_failure_message(err, recovery, exe)`, set the `Error` phase, toast, and call
+  `live_reacquire_service()` (`AppService::new` on the saved `AppPaths`, bridge restarted, locked
+  screen usable again). `Rejected`/failure → danger toast with the reason, `Error` phase, and
+  `live_reacquire_service()`.
 - **State file**: `AppPaths::updater_state_file()` (`<data_dir>/updater-state.json`) holds only
-  `last_checked_unix`, `staged_version`, `failed_version`, `applied_version`. Nothing else is read
-  or written outside the vault.
+  `last_checked_unix`, `staged_version`, `failed_version`, `applied_version`, `pending_version` and
+  `pending_launches`. Nothing else is read or written outside the vault.
 - **Deviations from ui-spec (reported)**: `Downloading…` is indeterminate (the updater crate's
   download API returns the verified bytes only at the end, so no 42% progress exists); a manual
   check that finds a candidate downloads immediately when `Download updates automatically` is on
@@ -491,7 +508,7 @@ only in live mode so demo scenes stay pixel-identical).
   back to the full-window Files view (helper says so, Back to terminal closes it); closing the
   last tab closes the dock; terminal split + Files dock combine (split left of dock, stopping
   the split keeps the dock).
-- Live (`tests.rs::live`, **20 tests**), each against a temp `AppPaths::at(...)`, no OS dialogs and no external
+- Live (`tests.rs::live`, **22 tests**), each against a temp `AppPaths::at(...)`, no OS dialogs and no external
   network (the updater transport is a scripted `FakeHttp`: `Offline`, `RateLimited`, `Candidate`,
   `BadSignature`):
   1. onboarding 10-char policy + background vault creation;
@@ -511,12 +528,15 @@ only in live mode so demo scenes stay pixel-identical).
       signature/checksum → verified failure toast text, offline/rate-limit silent vs manual inline,
       throttle skip, Ready, apply rejection, release URL allowlist, notes preview truncation,
       footnote verbatim, demo-mode detection;
-  12. **updater worker** (pure, temp dir): automatic check records + throttles + skips before any
-      request, fresh state due after 24 h; rate-limit silent/manual; manual check bypasses the
-      throttle; candidate parsed and up-to-date by version; bad signature → verified failure, 2
-      transport calls, nothing staged; apply success swaps the fake exe (`.old` kept, state
-      `applied_version`, `failed_version` cleared); tampered payload → `Rejected`, `failed_version`
-      recorded, phase Error + toast text; no staged update → `Rejected`;
+  12. **updater worker** (pure, temp dir): offline automatic check is silent and does NOT record
+      `last_checked_unix` (so the next unlock retries); successful candidate/up-to-date/invalid-release
+      checks record and then throttle, fresh state due after 24 h; rate-limit silent/manual; manual
+      check bypasses the throttle; candidate parsed and up-to-date by version; bad signature →
+      verified failure, 2 transport calls, nothing staged; apply success swaps the fake exe (`.old`
+      kept, state `applied_version`, `pending_version`, `pending_launches = 0`, `failed_version`
+      cleared, outcome carries `state_path`); tampered payload → `Rejected`, `failed_version`
+      recorded, phase Error + toast text; no staged update → `Rejected`; restart failure messages
+      cover rolled-back, old-copy-at-`.old`, and manual-reopen states;
   13. **restart strip + confirm** (runtime): strip hidden while idle/demo/locked/overlay open and
       after `Later`, shown when Ready; Settings → Updates renders inside the scrolling dialog;
       active transfer blocks Restart (exact tooltip) and a disabled click does nothing; session
@@ -529,8 +549,8 @@ only in live mode so demo scenes stay pixel-identical).
       candidate → `Available` + candidate kept + Download button shown; second automatic trigger
       inside 24 h skipped with the phase restored; manual Check bypasses the throttle and shows
       offline inline (no toast, Check again offered); automatic offline is silent (phase Idle, no
-      toast); automatic candidate with auto-download on → background download fails verification →
-      danger toast + Error phase, nothing staged next to the executable;
+      toast) and does not burn the throttle; automatic candidate with auto-download on → background
+      download fails verification → danger toast + Error phase, nothing staged next to the executable;
   15. **drag & drop classification** (pure): POSIX quoting/escaping/order/no newline, export name
       detection (case-insensitive), `is_import_drop` (regular files only, folders named `.json`
       rejected), gating for demo/locked/onboarding/overlays, SFTP files/folders/skipped-folder
@@ -621,17 +641,21 @@ only in live mode so demo scenes stay pixel-identical).
   `pending_events` so `live_poll` sees every event.
 - `cargo clippy -p rustyterm --all-targets -- -D warnings` is clean and cargo no longer prints the
   unused-workspace-dependency notice (`rustyterm-updater` is now linked).
-- The automatic check records `last_checked_unix` before calling `check_for_update` (as specified
-  for this task), so an offline automatic attempt also counts toward the 24 h throttle; the crate
-  README snippet records after `Ok`. Manual checks are never throttled.
+- The automatic check records `last_checked_unix` only for completed API responses (`Ok(_)` or
+  `InvalidRelease`/`AssetNotFound`/`InvalidUrl`/`TooLarge`), matching the crate README;
+  offline/rate-limit automatic attempts do not consume the 24 h throttle and are retried on the
+  next unlock. Manual checks are never throttled.
 - Explicit `Restart now` cannot be exercised end-to-end in tests (it swaps the executable and
   exits the process); the worker function (`run_update_apply`) is tested with fake executables in
-  temp folders, and the UI paths up to the confirmation are covered in the runtime tests.
+  temp folders, and the UI paths up to the confirmation are covered in the runtime tests. Automatic
+  startup rollback (`pending_launches`/`ApplyOutcome::RolledBack`) is covered by updater unit tests
+  and `main.rs` handles the relaunch.
 - Windows unlock + auto-lock: the restart flow uses `auto_lock()` (never `lock()`) so the Windows
   unlock credential survives; after a failed apply the fresh `AppService` starts in `Locked` and
   the saved Windows unlock still works.
-- Staged update files (`<exe>.new`, `.meta`, `.old`) live next to the executable, never in the
-  data folder; the only updater file in the data folder is `updater-state.json`.
+- Staged update files (`<exe>.new`, `.meta`, `.old`, and `<exe>.broken` after a rollback) live next
+  to the executable, never in the data folder; the only updater file in the data folder is
+  `updater-state.json`.
 - Split options: the toolbar Split button opens an anchored `role="menu"` popover
   (`Overlay::SplitMenu`); the Files dock reads the workspace width from `cx.window_width()` on
   the first pass (Rune's documented responsive-layout read) instead of an `El::on_layout_tx`

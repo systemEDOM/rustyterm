@@ -13,20 +13,26 @@
 //!    versions that are not newer than the running version. On success it
 //!    renames the running executable to `<exe>.old` and `<exe>.new` into place
 //!    with bounded rename retries (50/150/400 ms backoff) and rollback.
-//! 4. [`apply_on_startup`] wraps [`apply_staged`] so it never fails startup,
-//!    records a failed version in the state file so a broken update is not
-//!    retried on every launch, and never deletes `<exe>.old`.
-//! 5. [`confirm_healthy`] removes `<exe>.old` only after the new version has
-//!    opened the vault successfully; it also clears `failed_version`.
+//! 4. [`apply_on_startup`] first reconciles an unconfirmed pending version:
+//!    two unconfirmed starts are allowed to reach an unlock; on the next start
+//!    the previous executable at `<exe>.old` is restored over
+//!    `current_exe` (moving the broken version to `<exe>.broken`, which is
+//!    then removed best-effort) and [`ApplyOutcome::RolledBack`] is returned.
+//!    It then wraps [`apply_staged`] so it never fails startup, records
+//!    `failed_version` so a broken update is not retried on every launch, and
+//!    never deletes `<exe>.old`.
+//! 5. [`confirm_healthy`] removes `<exe>.old` and clears the pending and failed
+//!    markers only when the unlocking version matches `pending_version`.
 //! 6. When [`apply_on_startup`] returns [`ApplyOutcome::Applied`], the caller
-//!    relaunches immediately with [`restart_into`] and exits.
+//!    relaunches immediately with [`restart_into`] and exits; if spawning the
+//!    new process fails it calls [`rollback_unconfirmed`] and keeps running.
 //!
 //! Explicit "Restart now" flow: clear `failed_version` in the loaded
 //! [`crate::UpdateState`], save it, then call [`apply_staged`] directly and
 //! relaunch via [`restart_into`] on success.
 
 use std::ffi::OsString;
-use std::fs::{self, File};
+use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -51,6 +57,9 @@ const RENAME_BACKOFF_MS: [u64; RENAME_MAX_RETRIES] = [50, 150, 400];
 const HASH_CHUNK_BYTES: usize = 64 * 1024;
 /// Maximum length of the current-version text echoed in error messages.
 const MAX_VERSION_MESSAGE_LEN: usize = 64;
+/// Number of unconfirmed starts of a newly applied version allowed before
+/// startup rolls back to `<exe>.old`.
+const UNCONFIRMED_LAUNCH_LIMIT: u32 = 2;
 
 fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
     let mut value: OsString = path.as_os_str().to_os_string();
@@ -77,6 +86,13 @@ pub fn old_path(current_exe: &Path) -> PathBuf {
     with_suffix(current_exe, ".old")
 }
 
+/// Returns the path a broken pending executable is moved to during rollback:
+/// `<exe>.broken`.
+#[must_use]
+pub fn broken_path(current_exe: &Path) -> PathBuf {
+    with_suffix(current_exe, ".broken")
+}
+
 fn partial_path(current_exe: &Path) -> PathBuf {
     with_suffix(current_exe, ".new.part")
 }
@@ -96,11 +112,19 @@ pub enum ApplyOutcome {
         /// Normalized version that was installed (for example `0.3.0`).
         version: String,
     },
-    /// A staged update was not applied. The running executable is untouched
-    /// (or was restored by rollback); `reason` is safe to show to the user.
+    /// A staged update was not applied. The running executable is untouched;
+    /// `reason` is safe to show to the user.
     Rejected {
         /// Human-readable, non-secret explanation.
         reason: String,
+    },
+    /// An unconfirmed update was rolled back: the previous executable at
+    /// `<exe>.old` was restored over `current_exe` and `version` (the broken
+    /// pending version) was moved aside and removed. The caller should relaunch
+    /// with [`restart_into`] and exit.
+    RolledBack {
+        /// Broken pending version that was rolled back.
+        version: String,
     },
 }
 
@@ -155,12 +179,13 @@ fn map_write_error(current_exe: &Path, error: io::Error) -> UpdateError {
 
 /// Preflight check that the install directory is writable by the current user.
 ///
-/// Creates and immediately removes an empty probe file `<exe>.new.part`
-/// (removal is attempted even when creation fails). Permission-denied and
-/// read-only-filesystem failures map to [`UpdateError::NotWritable`] carrying
-/// the install directory; other errors map to [`UpdateError::Io`]. Call this
-/// before downloading an update so read-only installs can offer a manual
-/// download instead.
+/// Removes any stale `<exe>.new.part` probe and then creates it with
+/// `create_new` (never following a planted symlink), removing it again
+/// afterwards (removal is attempted even when creation fails). Permission-denied
+/// and read-only-filesystem failures map to [`UpdateError::NotWritable`]
+/// carrying the install directory; other errors map to [`UpdateError::Io`].
+/// Call this before downloading an update so read-only installs can offer a
+/// manual download instead.
 ///
 /// # Errors
 ///
@@ -169,7 +194,10 @@ fn map_write_error(current_exe: &Path, error: io::Error) -> UpdateError {
 pub fn ensure_writable(current_exe: &Path) -> Result<(), UpdateError> {
     validate_exe_path(current_exe)?;
     let probe = partial_path(current_exe);
-    match File::create(&probe) {
+    // Drop any stale entry first; `create_new` then refuses to follow a
+    // symlink planted at the probe path in the meantime.
+    let _ = fs::remove_file(&probe);
+    match OpenOptions::new().write(true).create_new(true).open(&probe) {
         Ok(file) => {
             drop(file);
             let _ = fs::remove_file(&probe);
@@ -233,7 +261,10 @@ pub fn stage_update(
 }
 
 fn write_synced(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    let mut file = File::create(path)?;
+    // Remove any stale entry first; `create_new` then refuses to follow a
+    // symlink planted at `path` in the meantime.
+    let _ = fs::remove_file(path);
+    let mut file = OpenOptions::new().write(true).create_new(true).open(path)?;
     file.write_all(bytes)?;
     file.sync_all()?;
     Ok(())
@@ -466,9 +497,9 @@ where
     let staged_version = meta.version.to_string();
 
     let old = old_path(current_exe);
-    // A leftover `.old` from an earlier update must not block the swap; if it
-    // cannot be removed the rename below reports the failure.
-    let _ = fs::remove_file(&old);
+    // Rename replaces a leftover `.old` atomically where supported; do not
+    // pre-delete it because in a failed-rollback state `.old` may be the only
+    // good recovery copy if moving `current_exe` aside fails.
     rename_with_retries(current_exe, &old, &mut rename, &mut sleep).map_err(|error| {
         UpdateError::Io(io::Error::new(
             error.kind(),
@@ -488,9 +519,10 @@ where
                 ),
             ))),
             Err(rollback_error) => Err(UpdateError::Io(io::Error::other(format!(
-                "failed to install staged update `{}`: {install_error}; rollback also failed: {rollback_error}; previous executable remains at `{}`",
+                "failed to install staged update `{}`: {install_error}; rollback also failed: {rollback_error}; previous executable remains at `{}` and must be renamed or copied back to `{}` to restore RustyTerm",
                 staged.display(),
-                old.display()
+                old.display(),
+                current_exe.display()
             )))),
         };
     }
@@ -505,7 +537,8 @@ where
     })
 }
 
-/// Best-effort cleanup of partial files and an orphan `<exe>.new.meta`.
+/// Best-effort cleanup of partial files, an orphan `<exe>.new.meta` and a
+/// rolled-back `<exe>.broken`.
 ///
 /// Never removes `<exe>.new` (a pending update) and never removes
 /// `<exe>.old`; the previous executable is deleted only by
@@ -513,6 +546,7 @@ where
 /// successfully.
 pub fn cleanup_stale(current_exe: &Path) {
     remove_orphan_staging(current_exe);
+    let _ = fs::remove_file(broken_path(current_exe));
 }
 
 /// Startup entry point: best-effort, never fails startup and never retries a
@@ -522,12 +556,24 @@ pub fn cleanup_stale(current_exe: &Path) {
 ///
 /// 1. Loads the state from `state_path` (missing or corrupt → default) and
 ///    runs [`cleanup_stale`] (never touches `<exe>.old`).
-/// 2. If `<exe>.new` exists and its metadata version equals
+/// 2. Reconciles an unconfirmed pending version (`state.pending_version`):
+///    - When it matches `current_version` (normalized with [`Version::parse`],
+///      falling back to string equality) and `<exe>.old` is a regular file:
+///      the first [`UNCONFIRMED_LAUNCH_LIMIT`] starts increment
+///      `pending_launches` and save the state; on the next start the previous
+///      executable is restored via [`rollback_unconfirmed`] and
+///      [`ApplyOutcome::RolledBack`] is returned. If rollback fails, the launch
+///      count is incremented (saturating) and normal startup continues.
+///    - When it matches but `<exe>.old` is missing, or when it does not match
+///      `current_version`, `pending_version`/`pending_launches` are cleared and
+///      `<exe>.old` is left alone.
+/// 3. If `<exe>.new` exists and its metadata version equals
 ///    `state.failed_version`, keeps all staged files and returns
 ///    `Rejected { reason: "a previous attempt failed; choose Restart now to retry" }`.
-/// 3. Otherwise runs [`apply_staged`]:
+/// 4. Otherwise runs [`apply_staged`]:
 ///    - `Applied { version }`: sets `staged_version = None`,
-///      `failed_version = None`, `applied_version = Some(version)` and saves
+///      `failed_version = None`, `applied_version = Some(version)`,
+///      `pending_version = Some(version)`, `pending_launches = 0` and saves
 ///      the state best-effort; returns `Applied`.
 ///    - `NoPending`: state unchanged; returns `NoPending`.
 ///    - `Rejected`: staged files were invalid and already deleted; clears
@@ -539,11 +585,13 @@ pub fn cleanup_stale(current_exe: &Path) {
 ///      `Rejected { reason: <error> }`.
 ///
 /// On [`ApplyOutcome::Applied`] the caller should call [`restart_into`] with
-/// the same executable and exit immediately. When the outcome is `Rejected`,
-/// the UI may show the reason and let the user choose "Restart now": clear
-/// `state.failed_version`, save the state, call [`apply_staged`] directly, and
-/// on `Applied` relaunch with [`restart_into`]. After the new version unlocks
-/// the vault successfully, call [`confirm_healthy`].
+/// the same executable and exit immediately; if spawning fails it should call
+/// [`rollback_unconfirmed`] and keep running. On [`ApplyOutcome::RolledBack`]
+/// it should relaunch the restored executable with [`restart_into`] and exit.
+/// When the outcome is `Rejected`, the UI may show the reason and let the user
+/// choose "Restart now": clear `state.failed_version`, save the state, call
+/// [`apply_staged`] directly, and on `Applied` relaunch with [`restart_into`].
+/// After an unlock succeeds, call [`confirm_healthy`] with the running version.
 #[must_use]
 pub fn apply_on_startup(
     current_exe: &Path,
@@ -559,12 +607,21 @@ pub fn apply_on_startup(
     )
 }
 
+/// Compares two version strings after normalizing both with [`Version::parse`],
+/// falling back to plain string equality when either cannot be parsed.
+fn versions_match(left: &str, right: &str) -> bool {
+    match (Version::parse(left), Version::parse(right)) {
+        (Ok(left), Ok(right)) => left == right,
+        _ => left == right,
+    }
+}
+
 fn apply_on_startup_with<F, S>(
     current_exe: &Path,
     current_version: &str,
     state_path: &Path,
-    rename: F,
-    sleep: S,
+    mut rename: F,
+    mut sleep: S,
 ) -> ApplyOutcome
 where
     F: FnMut(&Path, &Path) -> io::Result<()>,
@@ -572,6 +629,59 @@ where
 {
     let mut state = load_state(state_path);
     cleanup_stale(current_exe);
+
+    if let Some(pending) = state.pending_version.clone() {
+        if versions_match(&pending, current_version) {
+            let old = old_path(current_exe);
+            let old_is_file =
+                fs::symlink_metadata(&old).is_ok_and(|metadata| metadata.file_type().is_file());
+            if old_is_file && state.pending_launches >= UNCONFIRMED_LAUNCH_LIMIT {
+                if rollback_unconfirmed_with(current_exe, state_path, &mut rename, &mut sleep) {
+                    return ApplyOutcome::RolledBack { version: pending };
+                }
+                // Reload the state written by the rollback attempt so stale
+                // in-memory fields never overwrite a cleared pending marker.
+                state = load_state(state_path);
+                let exe_is_file = fs::symlink_metadata(current_exe)
+                    .is_ok_and(|metadata| metadata.file_type().is_file());
+                if !exe_is_file {
+                    state.pending_version = None;
+                    state.pending_launches = 0;
+                    state.failed_version = Some(pending.clone());
+                    state.staged_version = None;
+                    state.applied_version = None;
+                    let _ = save_state(state_path, &state);
+                    return ApplyOutcome::Rejected {
+                        reason: format!(
+                            "failed to roll back update to {pending}; previous executable remains at `{}`; copy it back to `{}` to restore RustyTerm",
+                            old.display(),
+                            current_exe.display()
+                        ),
+                    };
+                }
+                // If `.old` disappeared between checks, normalize the pending
+                // fields so a later startup does not keep retrying rollback.
+                let old_still_file =
+                    fs::symlink_metadata(&old).is_ok_and(|metadata| metadata.file_type().is_file());
+                if state.pending_version.as_deref() == Some(pending.as_str()) && !old_still_file {
+                    state.pending_version = None;
+                    state.pending_launches = 0;
+                    let _ = save_state(state_path, &state);
+                }
+            } else if old_is_file {
+                state.pending_launches = state.pending_launches.saturating_add(1);
+                let _ = save_state(state_path, &state);
+            } else {
+                state.pending_version = None;
+                state.pending_launches = 0;
+                let _ = save_state(state_path, &state);
+            }
+        } else {
+            state.pending_version = None;
+            state.pending_launches = 0;
+            let _ = save_state(state_path, &state);
+        }
+    }
 
     let had_staged = fs::symlink_metadata(staging_path(current_exe)).is_ok();
     if had_staged
@@ -588,6 +698,8 @@ where
             state.staged_version = None;
             state.failed_version = None;
             state.applied_version = Some(version.clone());
+            state.pending_version = Some(version.clone());
+            state.pending_launches = 0;
             let _ = save_state(state_path, &state);
             ApplyOutcome::Applied { version }
         }
@@ -600,6 +712,7 @@ where
             }
             ApplyOutcome::Rejected { reason }
         }
+        Ok(outcome @ ApplyOutcome::RolledBack { .. }) => outcome,
         Err(error) => {
             if had_staged
                 && let Some(version) = read_meta(current_exe).map(|meta| meta.version.to_string())
@@ -614,19 +727,113 @@ where
     }
 }
 
-/// Called by the app after the new version has opened the vault successfully.
+/// Rolls back an unconfirmed pending update to `<exe>.old`.
 ///
-/// Best-effort removes `<exe>.old`, cleans partial/orphan files (never a
-/// pending `<exe>.new`), and clears `failed_version` in the state file when
-/// present, saving the state best-effort. Never fails and never creates a
-/// state file that did not exist.
-pub fn confirm_healthy(current_exe: &Path, state_path: &Path) {
-    let _ = fs::remove_file(old_path(current_exe));
-    cleanup_stale(current_exe);
+/// Loads the state from `state_path`; returns `false` without touching any
+/// file when `pending_version` is `None` or `<exe>.old` is missing or not a
+/// regular file. Otherwise the current executable is moved to `<exe>.broken`
+/// with bounded rename retries (a missing `current_exe` is tolerated),
+/// `<exe>.old` is renamed over `current_exe` with the same retries, and on
+/// success the state records `failed_version = pending_version`, clears
+/// `pending_version`, `pending_launches`, `staged_version` and
+/// `applied_version`, saves best-effort and removes `<exe>.broken` best-effort.
+/// If the restore rename fails, the state records `failed_version` and clears
+/// the pending/staged/applied fields before returning `false`; `<exe>.broken`
+/// is renamed back to `current_exe` best-effort, and `.old`/`.broken` are never
+/// deleted on this path (so a later unlock cannot consume the recovery copy).
+#[must_use]
+pub fn rollback_unconfirmed(current_exe: &Path, state_path: &Path) -> bool {
+    rollback_unconfirmed_with(
+        current_exe,
+        state_path,
+        |from, to| fs::rename(from, to),
+        |millis| std::thread::sleep(Duration::from_millis(millis)),
+    )
+}
+
+fn rollback_unconfirmed_with<F, S>(
+    current_exe: &Path,
+    state_path: &Path,
+    mut rename: F,
+    mut sleep: S,
+) -> bool
+where
+    F: FnMut(&Path, &Path) -> io::Result<()>,
+    S: FnMut(u64),
+{
     let mut state = load_state(state_path);
-    if state.failed_version.is_some() {
+    let Some(pending) = state.pending_version.clone() else {
+        return false;
+    };
+    let old = old_path(current_exe);
+    let old_is_file =
+        fs::symlink_metadata(&old).is_ok_and(|metadata| metadata.file_type().is_file());
+    if !old_is_file {
+        return false;
+    }
+    let broken = broken_path(current_exe);
+    match rename_with_retries(current_exe, &broken, &mut rename, &mut sleep) {
+        Ok(()) => {}
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(_) => return false,
+    }
+    if rename_with_retries(&old, current_exe, &mut rename, &mut sleep).is_err() {
+        // Record the failure before returning so a later unlock can never
+        // match `pending_version` and delete the recovery copy at `.old`.
+        state.failed_version = Some(pending);
+        state.pending_version = None;
+        state.pending_launches = 0;
+        state.staged_version = None;
+        state.applied_version = None;
+        let _ = save_state(state_path, &state);
+        // Best-effort fallback: put the moved executable back in place. Never
+        // delete `.broken` or `.old` on this path.
+        let _ = rename_with_retries(&broken, current_exe, &mut rename, &mut sleep);
+        return false;
+    }
+    state.failed_version = Some(pending);
+    state.pending_version = None;
+    state.pending_launches = 0;
+    state.staged_version = None;
+    state.applied_version = None;
+    let _ = save_state(state_path, &state);
+    let _ = fs::remove_file(&broken);
+    true
+}
+
+/// Called by the app after an unlock with `current_version`.
+///
+/// Requires `current_exe` to be a regular file; when it is missing or not a
+/// regular file this returns without touching `.old`, `.broken` or the state.
+/// Loads the state from `state_path`. Only when `state.pending_version`
+/// matches `current_version` (normalized with [`Version::parse`], falling back
+/// to string equality) this best-effort removes `<exe>.old`, runs
+/// [`cleanup_stale`], clears `pending_version`, `pending_launches` and
+/// `failed_version`, and saves the state best-effort. Otherwise only
+/// [`cleanup_stale`] runs: `<exe>.old`, `failed_version` and `pending_version`
+/// are kept so unlocking the old version after a failed apply never deletes
+/// the recovery copy. Never fails and never creates a state file that did not
+/// exist.
+pub fn confirm_healthy(current_exe: &Path, current_version: &str, state_path: &Path) {
+    let exe_is_file =
+        fs::symlink_metadata(current_exe).is_ok_and(|metadata| metadata.file_type().is_file());
+    if !exe_is_file {
+        return;
+    }
+    let mut state = load_state(state_path);
+    let pending_matches = state
+        .pending_version
+        .as_deref()
+        .is_some_and(|pending| versions_match(pending, current_version));
+    if pending_matches {
+        let _ = fs::remove_file(old_path(current_exe));
+        cleanup_stale(current_exe);
+        state.pending_version = None;
+        state.pending_launches = 0;
         state.failed_version = None;
         let _ = save_state(state_path, &state);
+    } else {
+        cleanup_stale(current_exe);
     }
 }
 
@@ -726,6 +933,10 @@ mod tests {
         assert_eq!(
             old_path(exe),
             PathBuf::from("/opt/rustyterm/rustyterm.exe.old")
+        );
+        assert_eq!(
+            broken_path(exe),
+            PathBuf::from("/opt/rustyterm/rustyterm.exe.broken")
         );
         assert_eq!(
             staging_path(Path::new("rustyterm")),
@@ -885,6 +1096,38 @@ mod tests {
 
         let root = Path::new(std::path::MAIN_SEPARATOR_STR);
         assert!(matches!(ensure_writable(root), Err(UpdateError::Io(_))));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn ensure_writable_does_not_follow_planted_probe_symlink() {
+        use std::os::unix::fs::symlink;
+        let dir = tempfile::tempdir().expect("tempdir");
+        let exe = dir.path().join("rustyterm");
+        let victim = dir.path().join("victim.txt");
+        write_file(&victim, b"victim-bytes");
+        symlink(&victim, partial_path(&exe)).expect("plant probe symlink");
+
+        ensure_writable(&exe).expect("stale probe symlink is removed and replaced");
+        assert_eq!(read_file(&victim), b"victim-bytes");
+        assert!(!partial_path(&exe).exists());
+    }
+
+    #[test]
+    fn stage_update_replaces_stale_partial_files() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let exe = dir.path().join("rustyterm.exe");
+        write_file(&exe, b"current");
+        write_file(&partial_path(&exe), b"stale-partial");
+        write_file(&meta_partial_path(&exe), b"stale-meta-partial");
+
+        let staged = stage_ok(&exe, "v0.3.0", b"new-binary");
+        assert_eq!(read_file(&staged), b"new-binary");
+        let meta: serde_json::Value =
+            serde_json::from_slice(&read_file(&meta_path(&exe))).expect("meta json");
+        assert_eq!(meta["version"], "0.3.0");
+        assert!(!partial_path(&exe).exists());
+        assert!(!meta_partial_path(&exe).exists());
     }
 
     #[test]
@@ -1219,6 +1462,15 @@ mod tests {
         let error = result.expect_err("both renames must fail");
         let message = error.to_string();
         assert!(message.contains("rollback also failed"), "{message}");
+        assert!(
+            message.contains("must be renamed or copied back"),
+            "{message}"
+        );
+        assert!(
+            message.contains(&old_path(&exe).display().to_string()),
+            "{message}"
+        );
+        assert!(message.contains(&exe.display().to_string()), "{message}");
         // Four attempts for the install, then four for the rollback.
         assert_eq!(*sleeps.borrow(), vec![50, 150, 400, 50, 150, 400]);
         assert_eq!(read_file(&old_path(&exe)), b"old-binary");
@@ -1240,6 +1492,8 @@ mod tests {
             staged_version: Some("0.3.0".to_owned()),
             failed_version: None,
             applied_version: None,
+            pending_version: None,
+            pending_launches: 0,
         };
         save_state(&state_path, &initial).expect("save state");
 
@@ -1259,6 +1513,8 @@ mod tests {
         assert_eq!(state.staged_version, None);
         assert_eq!(state.failed_version, None);
         assert_eq!(state.applied_version.as_deref(), Some("0.3.0"));
+        assert_eq!(state.pending_version.as_deref(), Some("0.3.0"));
+        assert_eq!(state.pending_launches, 0);
     }
 
     #[test]
@@ -1328,6 +1584,8 @@ mod tests {
             staged_version: Some("0.3.0".to_owned()),
             failed_version: None,
             applied_version: None,
+            pending_version: None,
+            pending_launches: 0,
         };
         save_state(&state_path, &initial).expect("save state");
 
@@ -1416,10 +1674,491 @@ mod tests {
     }
 
     #[test]
+    fn apply_on_startup_counts_unconfirmed_launches_and_rolls_back_on_third() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let exe = dir.path().join("rustyterm.exe");
+        let state_path = dir.path().join("updater-state.json");
+        write_file(&exe, b"v2-broken");
+        write_file(&old_path(&exe), b"v1-good");
+        let state = UpdateState {
+            staged_version: Some("0.3.0".to_owned()),
+            applied_version: Some("0.3.0".to_owned()),
+            pending_version: Some("0.3.0".to_owned()),
+            pending_launches: 0,
+            ..UpdateState::default()
+        };
+        save_state(&state_path, &state).expect("save state");
+
+        // First and second unconfirmed startups only count the launch.
+        for expected in [1u32, 2] {
+            let outcome = apply_on_startup(&exe, "0.3.0", &state_path);
+            assert_eq!(outcome, ApplyOutcome::NoPending);
+            assert_eq!(read_file(&exe), b"v2-broken");
+            assert_eq!(read_file(&old_path(&exe)), b"v1-good");
+            let current = load_state(&state_path);
+            assert_eq!(current.pending_version.as_deref(), Some("0.3.0"));
+            assert_eq!(current.pending_launches, expected);
+            assert_eq!(current.failed_version, None);
+        }
+
+        // Third unconfirmed startup restores the previous executable and moves
+        // the broken one to `<exe>.broken` (removed best-effort afterwards).
+        let renames = RefCell::new(Vec::new());
+        let outcome = apply_on_startup_with(
+            &exe,
+            "v0.3.0",
+            &state_path,
+            |from, to| {
+                renames
+                    .borrow_mut()
+                    .push((from.to_path_buf(), to.to_path_buf()));
+                fs::rename(from, to)
+            },
+            |_| {},
+        );
+        assert_eq!(
+            outcome,
+            ApplyOutcome::RolledBack {
+                version: "0.3.0".to_owned()
+            }
+        );
+        assert_eq!(
+            *renames.borrow(),
+            vec![
+                (exe.clone(), broken_path(&exe)),
+                (old_path(&exe), exe.clone())
+            ]
+        );
+        assert_eq!(read_file(&exe), b"v1-good");
+        assert!(!old_path(&exe).exists());
+        assert!(!broken_path(&exe).exists());
+        let after = load_state(&state_path);
+        assert_eq!(after.failed_version.as_deref(), Some("0.3.0"));
+        assert_eq!(after.pending_version, None);
+        assert_eq!(after.pending_launches, 0);
+        assert_eq!(after.staged_version, None);
+        assert_eq!(after.applied_version, None);
+    }
+
+    #[test]
+    fn apply_on_startup_clears_pending_when_old_copy_is_missing() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let exe = dir.path().join("rustyterm.exe");
+        let state_path = dir.path().join("updater-state.json");
+        write_file(&exe, b"v2");
+        let state = UpdateState {
+            applied_version: Some("0.3.0".to_owned()),
+            pending_version: Some("0.3.0".to_owned()),
+            pending_launches: 2,
+            ..UpdateState::default()
+        };
+        save_state(&state_path, &state).expect("save state");
+
+        let outcome = apply_on_startup(&exe, "0.3.0", &state_path);
+        assert_eq!(outcome, ApplyOutcome::NoPending);
+        assert_eq!(read_file(&exe), b"v2");
+        let after = load_state(&state_path);
+        assert_eq!(after.pending_version, None);
+        assert_eq!(after.pending_launches, 0);
+        assert_eq!(after.applied_version.as_deref(), Some("0.3.0"));
+        assert_eq!(after.failed_version, None);
+    }
+
+    #[test]
+    fn apply_on_startup_clears_mismatched_pending_without_touching_old() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let exe = dir.path().join("rustyterm.exe");
+        let state_path = dir.path().join("updater-state.json");
+        write_file(&exe, b"v1");
+        write_file(&old_path(&exe), b"v0");
+        let state = UpdateState {
+            failed_version: Some("0.2.0".to_owned()),
+            applied_version: Some("0.3.0".to_owned()),
+            pending_version: Some("0.4.0".to_owned()),
+            pending_launches: 2,
+            ..UpdateState::default()
+        };
+        save_state(&state_path, &state).expect("save state");
+
+        let outcome = apply_on_startup(&exe, "0.3.0", &state_path);
+        assert_eq!(outcome, ApplyOutcome::NoPending);
+        assert_eq!(read_file(&exe), b"v1");
+        assert_eq!(read_file(&old_path(&exe)), b"v0");
+        let after = load_state(&state_path);
+        assert_eq!(after.pending_version, None);
+        assert_eq!(after.pending_launches, 0);
+        assert_eq!(after.failed_version.as_deref(), Some("0.2.0"));
+        assert_eq!(after.applied_version.as_deref(), Some("0.3.0"));
+    }
+
+    #[test]
+    fn apply_on_startup_rollback_restore_failure_falls_back_and_continues() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let exe = dir.path().join("rustyterm.exe");
+        let state_path = dir.path().join("updater-state.json");
+        write_file(&exe, b"v2-broken");
+        write_file(&old_path(&exe), b"v1-good");
+        let state = UpdateState {
+            staged_version: Some("0.3.0".to_owned()),
+            applied_version: Some("0.3.0".to_owned()),
+            pending_version: Some("0.3.0".to_owned()),
+            pending_launches: 2,
+            ..UpdateState::default()
+        };
+        save_state(&state_path, &state).expect("save state");
+
+        let old = old_path(&exe);
+        let sleeps = RefCell::new(Vec::new());
+        let outcome = apply_on_startup_with(
+            &exe,
+            "0.3.0",
+            &state_path,
+            |from, to| {
+                if from == old {
+                    return Err(io::Error::other("simulated restore failure"));
+                }
+                fs::rename(from, to)
+            },
+            |millis| sleeps.borrow_mut().push(millis),
+        );
+        assert_eq!(outcome, ApplyOutcome::NoPending);
+        // The fallback rename restored the moved binary; `.old` is preserved.
+        assert_eq!(read_file(&exe), b"v2-broken");
+        assert_eq!(read_file(&old_path(&exe)), b"v1-good");
+        assert!(!broken_path(&exe).exists());
+        let after = load_state(&state_path);
+        assert_eq!(after.failed_version.as_deref(), Some("0.3.0"));
+        assert_eq!(after.pending_version, None);
+        assert_eq!(after.pending_launches, 0);
+        assert_eq!(after.staged_version, None);
+        assert_eq!(after.applied_version, None);
+        // Four restore attempts (50/150/400 backoff), then fallback with no retries.
+        assert_eq!(*sleeps.borrow(), vec![50, 150, 400]);
+    }
+
+    #[test]
+    fn apply_on_startup_rollback_move_failure_keeps_pending_and_continues() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let exe = dir.path().join("rustyterm.exe");
+        let state_path = dir.path().join("updater-state.json");
+        write_file(&exe, b"v2-broken");
+        write_file(&old_path(&exe), b"v1-good");
+        let state = UpdateState {
+            applied_version: Some("0.3.0".to_owned()),
+            pending_version: Some("0.3.0".to_owned()),
+            pending_launches: 2,
+            ..UpdateState::default()
+        };
+        save_state(&state_path, &state).expect("save state");
+
+        let sleeps = RefCell::new(Vec::new());
+        let outcome = apply_on_startup_with(
+            &exe,
+            "0.3.0",
+            &state_path,
+            |from, to| {
+                if from == exe {
+                    return Err(io::Error::other("simulated rollback failure"));
+                }
+                fs::rename(from, to)
+            },
+            |millis| sleeps.borrow_mut().push(millis),
+        );
+        assert_eq!(outcome, ApplyOutcome::NoPending);
+        assert_eq!(read_file(&exe), b"v2-broken");
+        assert_eq!(read_file(&old_path(&exe)), b"v1-good");
+        assert!(!broken_path(&exe).exists());
+        // The rollback attempt failed before touching state; the reloaded
+        // pending state is kept and the count is not incremented again.
+        let after = load_state(&state_path);
+        assert_eq!(after.pending_version.as_deref(), Some("0.3.0"));
+        assert_eq!(after.pending_launches, 2);
+        assert_eq!(after.failed_version, None);
+        assert_eq!(*sleeps.borrow(), vec![50, 150, 400]);
+    }
+
+    #[test]
+    fn apply_on_startup_rollback_restore_failure_with_missing_exe_rejects_with_guidance() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let exe = dir.path().join("rustyterm.exe");
+        let state_path = dir.path().join("updater-state.json");
+        write_file(&exe, b"v2-broken");
+        write_file(&old_path(&exe), b"v1-good");
+        let state = UpdateState {
+            staged_version: Some("0.3.0".to_owned()),
+            applied_version: Some("0.3.0".to_owned()),
+            pending_version: Some("0.3.0".to_owned()),
+            pending_launches: 2,
+            ..UpdateState::default()
+        };
+        save_state(&state_path, &state).expect("save state");
+
+        let old = old_path(&exe);
+        let broken = broken_path(&exe);
+        let outcome = apply_on_startup_with(
+            &exe,
+            "0.3.0",
+            &state_path,
+            |from, to| {
+                if from == old || from == broken {
+                    return Err(io::Error::other("simulated rename failure"));
+                }
+                fs::rename(from, to)
+            },
+            |_| {},
+        );
+        let ApplyOutcome::Rejected { reason } = outcome else {
+            panic!("expected a rejection, got {outcome:?}");
+        };
+        assert!(
+            reason.contains("failed to roll back update to 0.3.0"),
+            "{reason}"
+        );
+        assert!(reason.contains(&old.display().to_string()), "{reason}");
+        assert!(reason.contains(&exe.display().to_string()), "{reason}");
+        assert!(
+            reason.contains("copy it back") && reason.contains("restore RustyTerm"),
+            "{reason}"
+        );
+        assert!(!exe.exists());
+        assert_eq!(read_file(&old), b"v1-good");
+        assert_eq!(read_file(&broken), b"v2-broken");
+        let after = load_state(&state_path);
+        assert_eq!(after.pending_version, None);
+        assert_eq!(after.pending_launches, 0);
+        assert_eq!(after.failed_version.as_deref(), Some("0.3.0"));
+        assert_eq!(after.staged_version, None);
+        assert_eq!(after.applied_version, None);
+    }
+
+    #[test]
+    fn rollback_unconfirmed_restores_old_and_records_failed_version() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let exe = dir.path().join("rustyterm.exe");
+        let state_path = dir.path().join("updater-state.json");
+        write_file(&exe, b"broken-new");
+        write_file(&old_path(&exe), b"good-old");
+        let state = UpdateState {
+            staged_version: Some("0.3.0".to_owned()),
+            applied_version: Some("0.3.0".to_owned()),
+            pending_version: Some("0.3.0".to_owned()),
+            pending_launches: 1,
+            ..UpdateState::default()
+        };
+        save_state(&state_path, &state).expect("save state");
+
+        assert!(rollback_unconfirmed(&exe, &state_path));
+        assert_eq!(read_file(&exe), b"good-old");
+        assert!(!old_path(&exe).exists());
+        assert!(!broken_path(&exe).exists());
+        let after = load_state(&state_path);
+        assert_eq!(after.failed_version.as_deref(), Some("0.3.0"));
+        assert_eq!(after.pending_version, None);
+        assert_eq!(after.pending_launches, 0);
+        assert_eq!(after.staged_version, None);
+        assert_eq!(after.applied_version, None);
+    }
+
+    #[test]
+    fn rollback_unconfirmed_returns_false_without_mutation_when_preconditions_missing() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let exe = dir.path().join("rustyterm.exe");
+        let state_path = dir.path().join("updater-state.json");
+        write_file(&exe, b"new");
+        write_file(&old_path(&exe), b"old");
+
+        // No state file and no pending version.
+        assert!(!rollback_unconfirmed(&exe, &state_path));
+        assert!(!state_path.exists());
+        assert_eq!(read_file(&exe), b"new");
+        assert_eq!(read_file(&old_path(&exe)), b"old");
+
+        // Pending version set but `<exe>.old` missing.
+        let missing_old_exe = dir.path().join("missing-old.exe");
+        write_file(&missing_old_exe, b"new");
+        let pending_state = UpdateState {
+            pending_version: Some("0.3.0".to_owned()),
+            pending_launches: 2,
+            ..UpdateState::default()
+        };
+        let missing_old_state = dir.path().join("missing-old-state.json");
+        save_state(&missing_old_state, &pending_state).expect("save state");
+        assert!(!rollback_unconfirmed(&missing_old_exe, &missing_old_state));
+        assert_eq!(read_file(&missing_old_exe), b"new");
+        assert_eq!(load_state(&missing_old_state), pending_state);
+
+        // Pending version set but `<exe>.old` is a directory, not a regular file.
+        let dir_old_exe = dir.path().join("dir-old.exe");
+        write_file(&dir_old_exe, b"new");
+        fs::create_dir(old_path(&dir_old_exe)).expect("old dir");
+        let dir_old_state = dir.path().join("dir-old-state.json");
+        save_state(&dir_old_state, &pending_state).expect("save state");
+        assert!(!rollback_unconfirmed(&dir_old_exe, &dir_old_state));
+        assert_eq!(read_file(&dir_old_exe), b"new");
+        assert_eq!(load_state(&dir_old_state), pending_state);
+    }
+
+    #[test]
+    fn rollback_unconfirmed_tolerates_missing_current_exe() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let exe = dir.path().join("rustyterm.exe");
+        let state_path = dir.path().join("updater-state.json");
+        write_file(&old_path(&exe), b"good-old");
+        let state = UpdateState {
+            pending_version: Some("0.3.0".to_owned()),
+            pending_launches: 0,
+            ..UpdateState::default()
+        };
+        save_state(&state_path, &state).expect("save state");
+
+        assert!(rollback_unconfirmed_with(
+            &exe,
+            &state_path,
+            |from, to| fs::rename(from, to),
+            |_| {},
+        ));
+        assert_eq!(read_file(&exe), b"good-old");
+        assert!(!old_path(&exe).exists());
+        assert!(!broken_path(&exe).exists());
+        let after = load_state(&state_path);
+        assert_eq!(after.failed_version.as_deref(), Some("0.3.0"));
+        assert_eq!(after.pending_version, None);
+    }
+
+    #[test]
+    fn rollback_unconfirmed_failures_leave_recovery_copies_and_clear_pending() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let state = UpdateState {
+            staged_version: Some("0.3.0".to_owned()),
+            applied_version: Some("0.3.0".to_owned()),
+            pending_version: Some("0.3.0".to_owned()),
+            pending_launches: 2,
+            ..UpdateState::default()
+        };
+        let failed_state = UpdateState {
+            staged_version: None,
+            applied_version: None,
+            failed_version: Some("0.3.0".to_owned()),
+            pending_version: None,
+            pending_launches: 0,
+            ..UpdateState::default()
+        };
+
+        // Moving current_exe to `.broken` fails: nothing changes.
+        let exe = dir.path().join("blocked.exe");
+        let state_path = dir.path().join("blocked-state.json");
+        write_file(&exe, b"broken-new");
+        write_file(&old_path(&exe), b"good-old");
+        save_state(&state_path, &state).expect("save state");
+        let moved = rollback_unconfirmed_with(
+            &exe,
+            &state_path,
+            |from, to| {
+                if from == exe {
+                    return Err(io::Error::new(
+                        io::ErrorKind::PermissionDenied,
+                        "simulated move failure",
+                    ));
+                }
+                fs::rename(from, to)
+            },
+            |_| {},
+        );
+        assert!(!moved);
+        assert_eq!(read_file(&exe), b"broken-new");
+        assert_eq!(read_file(&old_path(&exe)), b"good-old");
+        assert!(!broken_path(&exe).exists());
+        assert_eq!(load_state(&state_path), state);
+
+        // Restoring `.old` fails: pending is cleared, failed_version recorded,
+        // `.old` is kept, and the fallback restores `.broken` to current_exe.
+        let exe = dir.path().join("restore-fail.exe");
+        let state_path = dir.path().join("restore-fail-state.json");
+        write_file(&exe, b"broken-new");
+        write_file(&old_path(&exe), b"good-old");
+        save_state(&state_path, &state).expect("save state");
+        let old = old_path(&exe);
+        let restored = rollback_unconfirmed_with(
+            &exe,
+            &state_path,
+            |from, to| {
+                if from == old {
+                    return Err(io::Error::new(
+                        io::ErrorKind::PermissionDenied,
+                        "simulated restore failure",
+                    ));
+                }
+                fs::rename(from, to)
+            },
+            |_| {},
+        );
+        assert!(!restored);
+        assert_eq!(read_file(&exe), b"broken-new");
+        assert_eq!(read_file(&old_path(&exe)), b"good-old");
+        assert!(!broken_path(&exe).exists());
+        assert_eq!(load_state(&state_path), failed_state);
+    }
+
+    #[test]
+    fn rollback_unconfirmed_double_failure_preserves_old_and_broken_for_confirm_healthy() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let exe = dir.path().join("rustyterm.exe");
+        let state_path = dir.path().join("updater-state.json");
+        write_file(&exe, b"broken-new");
+        write_file(&old_path(&exe), b"good-old");
+        let state = UpdateState {
+            staged_version: Some("0.3.0".to_owned()),
+            applied_version: Some("0.3.0".to_owned()),
+            pending_version: Some("0.3.0".to_owned()),
+            pending_launches: 2,
+            ..UpdateState::default()
+        };
+        save_state(&state_path, &state).expect("save state");
+        let failed_state = UpdateState {
+            staged_version: None,
+            applied_version: None,
+            failed_version: Some("0.3.0".to_owned()),
+            pending_version: None,
+            pending_launches: 0,
+            ..UpdateState::default()
+        };
+
+        let old = old_path(&exe);
+        let broken = broken_path(&exe);
+        let restored = rollback_unconfirmed_with(
+            &exe,
+            &state_path,
+            |from, to| {
+                if from == old || from == broken {
+                    return Err(io::Error::new(
+                        io::ErrorKind::PermissionDenied,
+                        "simulated rename failure",
+                    ));
+                }
+                fs::rename(from, to)
+            },
+            |_| {},
+        );
+        assert!(!restored);
+        assert!(!exe.exists());
+        assert_eq!(read_file(&old), b"good-old");
+        assert_eq!(read_file(&broken), b"broken-new");
+        assert_eq!(load_state(&state_path), failed_state);
+
+        // `confirm_healthy` must not consume the recovery copies while the
+        // running executable is missing.
+        confirm_healthy(&exe, "0.3.0", &state_path);
+        assert_eq!(read_file(&old), b"good-old");
+        assert_eq!(read_file(&broken), b"broken-new");
+        assert_eq!(load_state(&state_path), failed_state);
+    }
+
+    #[test]
     fn cleanup_stale_never_removes_pending_update_or_old() {
         let dir = tempfile::tempdir().expect("tempdir");
         let exe = dir.path().join("rustyterm.exe");
         write_file(&old_path(&exe), b"old");
+        write_file(&broken_path(&exe), b"broken");
         write_file(&partial_path(&exe), b"partial");
         write_file(&meta_partial_path(&exe), b"meta-partial");
         write_file(&meta_path(&exe), b"{}");
@@ -1427,6 +2166,7 @@ mod tests {
 
         cleanup_stale(&exe);
         assert_eq!(read_file(&old_path(&exe)), b"old");
+        assert!(!broken_path(&exe).exists());
         assert!(!partial_path(&exe).exists());
         assert!(!meta_partial_path(&exe).exists());
         assert_eq!(read_file(&meta_path(&exe)), b"{}");
@@ -1441,10 +2181,11 @@ mod tests {
     }
 
     #[test]
-    fn confirm_healthy_removes_old_and_clears_failed_version() {
+    fn confirm_healthy_removes_old_and_clears_pending_and_failed_version() {
         let dir = tempfile::tempdir().expect("tempdir");
         let exe = dir.path().join("rustyterm.exe");
         let state_path = dir.path().join("updater-state.json");
+        write_file(&exe, b"current");
         write_file(&old_path(&exe), b"old");
         write_file(&partial_path(&exe), b"partial");
         write_file(&meta_partial_path(&exe), b"meta-partial");
@@ -1455,10 +2196,12 @@ mod tests {
             staged_version: Some("0.4.0".to_owned()),
             failed_version: Some("0.3.0".to_owned()),
             applied_version: Some("0.3.0".to_owned()),
+            pending_version: Some("0.3.0".to_owned()),
+            pending_launches: 2,
         };
         save_state(&state_path, &state).expect("save state");
 
-        confirm_healthy(&exe, &state_path);
+        confirm_healthy(&exe, "0.3.0", &state_path);
         assert!(!old_path(&exe).exists());
         assert!(!partial_path(&exe).exists());
         assert!(!meta_partial_path(&exe).exists());
@@ -1470,17 +2213,97 @@ mod tests {
             after,
             UpdateState {
                 failed_version: None,
+                pending_version: None,
+                pending_launches: 0,
                 ..state
             }
         );
 
-        // Missing state file: `.old` is still removed and no state is created.
+        // Missing state file: pending is unknown, so `.old` is kept and no
+        // state file is created.
         let other_exe = dir.path().join("other.exe");
+        write_file(&other_exe, b"current");
         write_file(&old_path(&other_exe), b"old2");
         let missing_state = dir.path().join("missing-state.json");
-        confirm_healthy(&other_exe, &missing_state);
-        assert!(!old_path(&other_exe).exists());
+        confirm_healthy(&other_exe, "0.3.0", &missing_state);
+        assert_eq!(read_file(&old_path(&other_exe)), b"old2");
         assert!(!missing_state.exists());
+    }
+
+    #[test]
+    fn confirm_healthy_after_failed_apply_keeps_old_for_old_version() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let exe = dir.path().join("rustyterm.exe");
+        let state_path = dir.path().join("updater-state.json");
+        write_file(&exe, b"old");
+        write_file(&old_path(&exe), b"old");
+        write_file(&partial_path(&exe), b"partial");
+        let state = UpdateState {
+            failed_version: Some("0.3.0".to_owned()),
+            ..UpdateState::default()
+        };
+        save_state(&state_path, &state).expect("save state");
+
+        confirm_healthy(&exe, "0.2.0", &state_path);
+        assert_eq!(read_file(&old_path(&exe)), b"old");
+        assert!(!partial_path(&exe).exists());
+        assert_eq!(load_state(&state_path), state);
+    }
+
+    #[test]
+    fn confirm_healthy_with_mismatched_pending_keeps_old_and_state() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let exe = dir.path().join("rustyterm.exe");
+        let state_path = dir.path().join("updater-state.json");
+        write_file(&exe, b"current");
+        write_file(&old_path(&exe), b"old");
+        write_file(&partial_path(&exe), b"partial");
+        let state = UpdateState {
+            failed_version: Some("0.4.0".to_owned()),
+            applied_version: Some("0.4.0".to_owned()),
+            pending_version: Some("0.4.0".to_owned()),
+            pending_launches: 1,
+            ..UpdateState::default()
+        };
+        save_state(&state_path, &state).expect("save state");
+
+        confirm_healthy(&exe, "0.3.0", &state_path);
+        assert_eq!(read_file(&old_path(&exe)), b"old");
+        assert!(!partial_path(&exe).exists());
+        assert_eq!(load_state(&state_path), state);
+    }
+
+    #[test]
+    fn confirm_healthy_keeps_old_and_broken_when_current_exe_is_missing() {
+        for current_version in ["0.3.0", "0.2.0"] {
+            let dir = tempfile::tempdir().expect("tempdir");
+            let exe = dir.path().join("rustyterm.exe");
+            let state_path = dir.path().join("updater-state.json");
+            write_file(&old_path(&exe), b"old");
+            write_file(&broken_path(&exe), b"broken");
+            write_file(&partial_path(&exe), b"partial");
+            let state = UpdateState {
+                failed_version: Some("0.3.0".to_owned()),
+                applied_version: Some("0.3.0".to_owned()),
+                pending_version: Some("0.3.0".to_owned()),
+                pending_launches: 2,
+                ..UpdateState::default()
+            };
+            save_state(&state_path, &state).expect("save state");
+
+            confirm_healthy(&exe, current_version, &state_path);
+            assert_eq!(read_file(&old_path(&exe)), b"old", "{current_version}");
+            assert_eq!(
+                read_file(&broken_path(&exe)),
+                b"broken",
+                "{current_version}"
+            );
+            assert!(
+                partial_path(&exe).exists(),
+                "stale cleanup must not run while current_exe is missing ({current_version})"
+            );
+            assert_eq!(load_state(&state_path), state, "{current_version}");
+        }
     }
 
     #[test]

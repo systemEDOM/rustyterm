@@ -2,15 +2,18 @@
 
 UI-agnostic self-updater for RustyTerm: check GitHub Releases (24 h throttle
 with persisted state), download and verify the platform payload, stage it next
-to the running executable with version/SHA-256 metadata, and swap it into place
-at the next launch with re-verification, retries and rollback.
+to the running executable with version/SHA-256 metadata, swap it into place at
+the next launch with re-verification, retries and rollback, and automatically
+restore the previous executable if a new version never reaches a successful
+unlock.
 
 The crate has `#![forbid(unsafe_code)]`, handles no secrets, logs nothing, and
 depends only on `ed25519-dalek`, `serde`, `serde_json`, `sha2` and `thiserror`
 (the crypto crates already resolve through the workspace lockfile). HTTP goes
 through the system `curl` executable behind the `HttpTransport` trait, so tests
 never spawn `curl` or touch the network. See
-`docs/adr/0010-auto-updates-github-releases.md` for the decision record.
+`docs/adr/0010-auto-updates-github-releases.md` and
+`docs/adr/0011-release-supply-chain-hardening.md` for the decision records.
 
 ## Usage
 
@@ -18,10 +21,10 @@ never spawn `curl` or touch the network. See
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use rustyterm_updater::{
-    ApplyOutcome, CurlTransport, UpdateState, UpdaterConfig, Version, apply_on_startup,
-    apply_staged, check_due, check_for_update, confirm_healthy, current_target,
-    download_and_verify, ensure_writable, load_state, record_checked, restart_into, save_state,
-    sha256_hex, stage_update,
+    ApplyOutcome, CurlTransport, UpdateError, UpdateState, UpdaterConfig, Version,
+    apply_on_startup, apply_staged, check_due, check_for_update, confirm_healthy, current_target,
+    download_and_verify, ensure_writable, load_state, record_checked, restart_into,
+    rollback_unconfirmed, save_state, sha256_hex, stage_update,
 };
 
 fn main() -> Result<(), rustyterm_updater::UpdateError> {
@@ -31,9 +34,17 @@ fn main() -> Result<(), rustyterm_updater::UpdateError> {
 
     // 1. At process start, before opening the vault or creating windows:
     match apply_on_startup(&exe, current_version, state_path) {
-        ApplyOutcome::Applied { .. } => {
-            restart_into(&exe)?;
-            return Ok(()); // exit the old process so only the new version runs
+        ApplyOutcome::Applied { .. } => match restart_into(&exe) {
+            Ok(()) => return Ok(()), // exit the old process so only the new version runs
+            Err(_) => {
+                // The old process is still running; restore the previous exe on disk.
+                let _ = rollback_unconfirmed(&exe, state_path);
+            }
+        },
+        ApplyOutcome::RolledBack { .. } => {
+            // Previous version restored; relaunch it and exit this failed process.
+            let _ = restart_into(&exe);
+            return Ok(());
         }
         ApplyOutcome::Rejected { reason } => {
             // Startup continues on the current version. A rejected staged
@@ -46,9 +57,11 @@ fn main() -> Result<(), rustyterm_updater::UpdateError> {
         ApplyOutcome::NoPending => {}
     }
 
-    // ... unlock the vault; on success call confirm_healthy(&exe, state_path)
-    // so <exe>.old is removed and any failed_version is cleared ...
-    confirm_healthy(&exe, state_path);
+    // ... unlock the vault; on success call
+    // confirm_healthy(&exe, current_version, state_path) so <exe>.old is
+    // removed and pending/failed markers are cleared only if the running
+    // version is the pending one ...
+    confirm_healthy(&exe, current_version, state_path);
 
     // 2. After unlock, off the UI thread, when check_updates_on_startup is on:
     let http = CurlTransport::default();
@@ -62,6 +75,7 @@ fn main() -> Result<(), rustyterm_updater::UpdateError> {
         let config = UpdaterConfig::new(current_version);
         match check_for_update(&config, target, &http) {
             Ok(candidate) => {
+                // A completed check records the throttle timestamp.
                 record_checked(&mut state, now);
                 let _ = save_state(state_path, &state);
                 if let Some(candidate) = candidate {
@@ -76,9 +90,14 @@ fn main() -> Result<(), rustyterm_updater::UpdateError> {
                     let _ = save_state(state_path, &state);
                 }
             }
-            // Automatic checks treat rate limits and offline errors as a silent skip.
-            Err(rustyterm_updater::UpdateError::RateLimited)
-            | Err(rustyterm_updater::UpdateError::Transport(_)) => {}
+            // A reached API with malformed metadata counts as a completed check.
+            Err(UpdateError::InvalidRelease(_)) => {
+                record_checked(&mut state, now);
+                let _ = save_state(state_path, &state);
+            }
+            // Automatic checks treat rate limits and offline errors as a silent skip
+            // and do not burn the 24 h interval.
+            Err(UpdateError::RateLimited) | Err(UpdateError::Transport(_)) => {}
             Err(error) => return Err(error),
         }
     }
@@ -95,12 +114,12 @@ blocking worker and never on the UI or SSH runtime threads.
   with `Accept: application/vnd.github+json` and
   `User-Agent: RustyTerm-Updater/<version>`, response capped at 2 MiB.
   `draft` and `prerelease` releases are skipped.
-- **Tag:** `v<MAJOR>.<MINOR>.<PATCH>[-prerelease][+build]` (leading `v`
-  optional). Ordering is numeric/semver-style: stable sorts after a prerelease
-  of the same version and build metadata is ignored. Versions are compared with
-  the running version; equal or older releases produce `Ok(None)`.
-- **Assets** (`<version>` = tag without the leading `v` and without build
-  metadata):
+- **Tag:** `v<MAJOR>.<MINOR>.<PATCH>` only for update candidates (strict stable
+  tag: leading `v`, three numeric components, no `-prerelease`/`+build`
+  suffix). Non-stable tags returned by `/releases/latest` are rejected with
+  `UpdateError::InvalidRelease`; drafts and prereleases are skipped. Ordering is
+  numeric/semver-style, equal or older releases produce `Ok(None)`.
+- **Assets** (`<version>` = tag without the leading `v`):
 
   | Target | Payload asset |
   |---|---|
@@ -122,12 +141,12 @@ blocking worker and never on the UI or SSH runtime threads.
 - Both the payload and checksums `browser_download_url` must start with
   `https://github.com/systemEDOM/rustyterm/releases/download/`.
 
-`UpdateCandidate.version` is the normalized version (`0.3.0`, or
-`0.3.0-rc.1`), `UpdateCandidate.tag` is the original tag (`v0.3.0`),
-`UpdateCandidate.checksums_signature_url` is the validated signature asset URL,
-and `notes` is the release `body` with control characters stripped and capped
-at 4 KiB. `Version` implements `Display` as plain `major.minor.patch[-pre]`
-(no `v`, build metadata omitted).
+`UpdateCandidate.version` is the normalized version (`0.3.0`), `UpdateCandidate.tag`
+is the original tag (`v0.3.0`), `UpdateCandidate.checksums_signature_url` is
+the validated signature asset URL, and `notes` is the release `body` with
+control characters stripped and capped at 4 KiB. `Version` still implements
+general semver parsing for internal comparisons and `Display` as plain
+`major.minor.patch[-pre]` (no `v`, build metadata omitted).
 
 ## Verification and download
 
@@ -154,24 +173,29 @@ at 4 KiB. `Version` implements `Display` as plain `major.minor.patch[-pre]`
 
 | Path | Meaning |
 |---|---|
-| `<exe>.new.part`, `<exe>.new.meta.part` | Temporary write targets; removed on failure or stale cleanup |
+| `<exe>.new.part`, `<exe>.new.meta.part` | Temporary write targets (created with `create_new` after removing any stale entry); removed on failure or stale cleanup |
 | `<exe>.new.meta` | JSON `{"version":"<ver>","sha256":"<lowercase hex>"}` for the staged payload |
 | `<exe>.new` | Verified staged payload; never executed directly |
-| `<exe>.old` | Previous executable after a swap; removed only by `confirm_healthy` |
+| `<exe>.old` | Previous executable after a swap (rollback copy and health-confirmation backup); removed by `confirm_healthy` or restored by rollback |
+| `<exe>.broken` | New executable moved aside during an automatic/explicit rollback; removed best-effort and by `cleanup_stale` |
 
-1. `ensure_writable(current_exe)` creates and removes an empty
-   `<exe>.new.part` probe. Permission-denied/read-only filesystem errors map to
+1. `ensure_writable(current_exe)` removes any stale probe path, creates an
+   empty `<exe>.new.part` with `create_new(true)` (never following a planted
+   symlink) and removes it. Permission-denied/read-only filesystem errors map to
    `UpdateError::NotWritable(dir)`; other errors are `UpdateError::Io`. Call it
    before downloading so read-only installs offer a manual download instead.
 2. `stage_update(current_exe, version, expected_sha256_hex, bytes)` requires a
    64-character hex digest (case-insensitive) matching `bytes` before writing
    anything (`InvalidChecksumFormat` / `ChecksumMismatch`). It then runs
-   `ensure_writable`, writes `.new.meta` atomically (`.new.meta.part` → rename),
-   writes the payload to `.new.part` (flushed/synced, mode `0o755` on Unix) and
-   renames it to `.new`. Any failure during writing removes `.new.part`,
-   `.new.meta.part`, `.new.meta` and any stale `.new`.
+   `ensure_writable`, writes `.new.meta` atomically (`.new.meta.part` →
+   rename; temp files use `create_new`), writes the payload to `.new.part`
+   (flushed/synced, mode `0o755` on Unix) and renames it to `.new`. Any failure
+   during writing removes `.new.part`, `.new.meta.part`, `.new.meta` and any
+   stale `.new`.
 3. `apply_staged(current_exe, current_version) -> Result<ApplyOutcome, UpdateError>`
-   with `ApplyOutcome::{NoPending, Applied { version }, Rejected { reason }}`:
+   with `ApplyOutcome::{NoPending, Applied { version }, RolledBack { version }, Rejected { reason }}`
+   (`apply_staged` itself never returns `RolledBack`; it is produced by
+   `apply_on_startup`):
    - no `.new` → removes orphan `.meta`/partial files, returns `NoPending`;
    - missing/corrupt/oversized `.new.meta`, malformed version or SHA-256, or a
      non-regular `.new` → deletes staged files, returns
@@ -186,35 +210,72 @@ at 4 KiB. `Version` implements `Display` as plain `major.minor.patch[-pre]`
      `.old`, then renames `.new` into place. Each rename is attempted once and
      retried up to 3 times with 50/150/400 ms backoff. If installing fails, the
      rollback rename (`old` → current) is attempted (also with retries) and an
-     error is returned; `.new` and `.new.meta` stay in place. On success
-     `.new.meta` and partial files are removed and `.old` is kept.
+     error is returned; `.new` and `.new.meta` stay in place. If both renames
+     fail, the error keeps the previous executable at `.old` and tells the user
+     to rename/copy it back to the running path. On success `.new.meta` and
+     partial files are removed and `.old` is kept.
 4. `apply_on_startup(current_exe, current_version, state_path) -> ApplyOutcome`
    never fails startup:
    - loads the state file (missing/corrupt → default) and runs `cleanup_stale`;
+   - reconciles an unconfirmed pending version first: if `pending_version`
+     matches the running version and `.old` is a regular file, the first
+     `UNCONFIRMED_LAUNCH_LIMIT` (2) starts increment and save
+     `pending_launches`; on the next start it calls
+     `rollback_unconfirmed` (moves the new executable to `.broken`, restores
+     `.old` into place, records `failed_version = pending_version`, clears
+     pending/staged/applied fields) and returns `ApplyOutcome::RolledBack`.
+     If rollback fails, the attempt clears pending, records `failed_version`
+     and preserves `.old`/`.broken`; when `current_exe` is missing/non-regular
+     startup returns `Rejected` with recovery guidance (copy `.old` back over
+     the executable), otherwise startup continues with the reloaded state. A
+     mismatch or missing `.old` clears the pending fields and leaves `.old`
+     alone;
    - if `.new` exists and its metadata version equals `state.failed_version`,
      keeps the staged files and returns
      `Rejected("a previous attempt failed; choose Restart now to retry")`;
    - otherwise runs `apply_staged`: `Applied { version }` sets
      `staged_version = None`, `failed_version = None`,
-     `applied_version = Some(version)` and saves state best-effort;
-     `NoPending` leaves state unchanged; validation rejections clear
+     `applied_version = Some(version)`, `pending_version = Some(version)`,
+     `pending_launches = 0` and saves state best-effort; `NoPending` leaves
+     state unchanged; validation rejections clear
      `staged_version`/`failed_version`; an internal error (for example a rename
      still failing after retries) records the staged metadata version in
      `failed_version`, keeps the staged files and returns `Rejected`. It never
      deletes `.old`.
 5. When `apply_on_startup` returns `Applied`, call `restart_into(exe)` and exit
-   immediately. `restart_into` spawns `exe` directly with null stdio, the
-   original process arguments (`args_os().skip(1)`), the current working
-   directory and, on Windows, `CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW`.
+   immediately; if spawning fails, call
+   `rollback_unconfirmed(exe, state_path)` and continue on the old process.
+   When it returns `RolledBack`, relaunch the restored executable; exit on
+   success, otherwise continue this process (the restored executable is already
+   on disk for the next manual launch).
+   `restart_into` spawns `exe` directly with null stdio, the original process
+   arguments (`args_os().skip(1)`), the current working directory and, on
+   Windows, `CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW`.
 6. Explicit **Restart now**: load state, clear `failed_version`, save it, call
-   `apply_staged(current_exe, current_version)` directly, and on `Applied`
-   relaunch with `restart_into` and exit.
-7. `confirm_healthy(current_exe, state_path)` is called after the new version
-   unlocks the vault successfully: best-effort removes `<exe>.old` and partial
-   files (never a pending `.new`) and clears `failed_version` if present.
-8. `cleanup_stale(current_exe)` removes only `.new.part`, `.new.meta.part` and
-   an orphan `.new.meta` when `.new` is absent. It never removes `.new` or
-   `.old`.
+   `apply_staged(current_exe, current_version)` directly; on `Applied` set
+   pending/applied/cleared fields, save, relaunch with `restart_into` and exit.
+   If relaunching fails, call `rollback_unconfirmed(exe, state_path)` before
+   reporting the error.
+7. `confirm_healthy(current_exe, current_version, state_path)` is called after
+   an unlock/create with the running version. It first requires `current_exe`
+   to be a regular file (otherwise it returns without touching `.old`,
+   `.broken` or state). Only when `pending_version` matches `current_version`
+   does it remove `<exe>.old`, clear `pending_version`/`pending_launches`/
+   `failed_version`, clean stale files and save best-effort. Otherwise it only
+   cleans stale partials/orphans and keeps `.old`/`failed_version` (unlocking
+   the old version after a failed apply must not defeat the loop guard). It
+   never creates a state file that did not exist.
+8. `rollback_unconfirmed(current_exe, state_path) -> bool` restores `.old` over
+   the current executable (moving the current one to `.broken`), records
+   `failed_version`, clears pending/staged/applied fields, saves best-effort and
+   removes `.broken` best-effort. If the restore rename fails it records
+   `failed_version`, clears pending/staged/applied, retries moving `.broken`
+   back to `current_exe`, preserves `.old` and `.broken`, and returns `false`.
+   It returns `false` without mutating anything when there is no pending version
+   or `.old` is missing/not a regular file.
+9. `cleanup_stale(current_exe)` removes `.new.part`, `.new.meta.part`, an
+   orphan `.new.meta` when `.new` is absent, and any leftover `.broken`. It
+   never removes `.new` or `.old`.
 
 Renaming a running executable within the same directory is permitted on
 Windows (Windows 10+) and Unix, which is why the swap happens at startup before
@@ -232,6 +293,8 @@ pub struct UpdateState {
     pub staged_version: Option<String>,
     pub failed_version: Option<String>,
     pub applied_version: Option<String>,
+    pub pending_version: Option<String>,
+    pub pending_launches: u32,
 }
 ```
 
@@ -239,8 +302,9 @@ pub struct UpdateState {
   or corrupt files return `UpdateState::default()`; missing fields default and
   unknown fields are ignored (`#[serde(default)]`).
 - `save_state(path, &state) -> Result<(), UpdateError>`: creates parent
-  directories, writes `<path>.tmp`, syncs and renames atomically; removes the
-  temporary file on failure.
+  directories, removes any stale temp path, creates `<path>.tmp` with
+  `create_new(true)`, syncs and renames atomically; removes the temporary file
+  on failure.
 - `check_due(&state, now_unix) -> bool`: due if `last_checked_unix` is `None`
   or at least `CHECK_INTERVAL_SECS` (86 400 s = 24 h) have elapsed. Timestamps
   in the future (clock moved backwards) are never due.
@@ -248,10 +312,13 @@ pub struct UpdateState {
 
 Automatic checks are skipped while locked/onboarding and run at most once per
 24 hours while `check_updates_on_startup` is enabled; a manual "Check now"
-ignores the interval and always runs. `UpdateError::RateLimited` (HTTP 403/429
-from GitHub) and `UpdateError::Transport` (offline, timeout, DNS) are treated
-as silent skips for automatic checks; a manual check may show the rate-limit
-message (`GitHub rate limit reached; try again later`).
+ignores the interval and always runs. Only completed API responses (`Ok(_)` or
+`InvalidRelease`/`AssetNotFound`/`InvalidUrl`/`TooLarge`) record
+`last_checked_unix`; `UpdateError::RateLimited` (HTTP 403/429 from GitHub) and
+`UpdateError::Transport` (offline, timeout, DNS) are treated as silent skips for
+automatic checks and do not consume the throttle, so the next unlock retries. A
+manual check may show the rate-limit message (`GitHub rate limit reached; try
+again later`).
 
 ## Security notes
 
@@ -293,11 +360,16 @@ message (`GitHub rate limit reached; try again later`).
   mismatching signature or metadata is a hard failure with no override; the
   payload is never executed from `.new`.
 - **Local install safety.** `ensure_writable` preflights the directory before
-  downloading and reports `NotWritable` instead of attempting elevation. Swap
-  failures roll back and keep `.new`/`.new.meta` for an explicit retry; a
-  failed version is remembered in `failed_version` so startup never loops on
-  the same broken update. `.old` is kept until `confirm_healthy` confirms the
-  new version opened the vault.
+  downloading and reports `NotWritable` instead of attempting elevation. Probe
+  and temp files are removed before being created with `create_new(true)` so a
+  pre-planted symlink is not followed. Swap failures roll back and keep
+  `.new`/`.new.meta` for an explicit retry; a failed version is remembered in
+  `failed_version` so startup never loops on the same broken update. `.old` is
+  kept until `confirm_healthy` confirms the pending version opened the vault,
+  and an update that does not reach that confirmation within two launches is
+  automatically rolled back to `.old`; unlocking the old version never clears
+  the loop guard. When both install and rollback renames fail, the error points
+  at `.old` and tells the user how to restore it.
 - **Remote text is untrusted.** Release notes are stripped of control
   characters and capped at 4 KiB; tag, asset names, URLs and `curl` stderr are
   length-capped before appearing in errors; the UI must render notes and names
@@ -307,8 +379,12 @@ message (`GitHub rate limit reached; try again later`).
   workflow is compromised, or a maintainer signs a malicious release, the
   updater will accept it. Key rotation requires shipping a new app version with
   the new public key embedded; platform code signing is a tracked follow-up in
-  ADR-0010. GitHub API rate limits (60 requests/hour unauthenticated) are
-  surfaced as `RateLimited`, never as a fatal startup error.
+  ADR-0010/ADR-0011. The verified payload is buffered in memory (≤ 256 MiB)
+  before staging rather than streamed to `.new.part`; DNS/TLS trust and proxy
+  env come from the system/`curl`, while integrity rests on the Ed25519
+  signature; same-user local filesystem tampering is out of scope. GitHub API
+  rate limits (60 requests/hour unauthenticated) are surfaced as `RateLimited`,
+  never as a fatal startup error.
 - **Opt-out.** The desktop app exposes `check_updates_on_startup` and
   `auto_download_updates` (both default `true`). No telemetry or identifiers
   are sent; the only request is the release lookup after unlock (and the asset
@@ -316,18 +392,26 @@ message (`GitHub rate limit reached; try again later`).
 
 ## Tests
 
-`cargo test -p rustyterm-updater` runs only offline unit and integration tests:
-version parsing/ordering, URL/port validation, `curl` path and argument
-construction (system path, `-q`, `--globoff`, `--max-redirs 5`, `--`, metadata
-vs asset timeouts, asset-only speed limit, `RustyTerm-Updater/<version>` user
-agent), `read_capped`/`drain_capped` streaming caps, `RateLimited`/`TooLarge`
-classification, checksum parsing, Ed25519 signature verification (valid
-test-key signatures, wrong key, tampered checksums/payload, malformed lengths,
-embedded-key enforcement), release parsing and asset selection with an
-in-memory transport, size caps, state load/save/corrupt/partial JSON and
-`check_due` boundaries, `ensure_writable` and error mapping, `.new.meta`
-roundtrip, tamper/equal/older/corrupt-meta rejection, rename retry/rollback
-with injected closures, failed-version startup guard and "Restart now",
-`.old` retention/`confirm_healthy`, `cleanup_stale`, and `restart_command`
-args/cwd wiring in temporary directories (including Unix executable
-permissions). No test spawns `curl` or any other process.
+`cargo test -p rustyterm-updater` runs only offline unit and integration tests
+(**96 passing on Windows: 80 unit + 16 integration**; 2 Unix-only planted-symlink
+tests compile/run on Unix): version parsing/ordering and strict stable-tag
+release gate (non-v/prerelease/build tags rejected), URL/port validation, `curl`
+path and argument construction (system path, `-q`, `--globoff`, `--max-redirs 5`,
+`--`, metadata vs asset timeouts, asset-only speed limit,
+`RustyTerm-Updater/<version>` user agent), `read_capped`/`drain_capped`
+streaming caps, `RateLimited`/`TooLarge` classification, checksum parsing,
+Ed25519 signature verification (valid test-key signatures, wrong key, tampered
+checksums/payload, malformed lengths, embedded-key enforcement), release
+parsing and asset selection with an in-memory transport, size caps, state
+load/save/corrupt/partial JSON and `check_due` boundaries, symlink-safe probes
+and temp writes, `ensure_writable` and error mapping, `.new.meta` roundtrip,
+tamper/equal/older/corrupt-meta rejection, rename retry/rollback with injected
+closures, pending-version startup accounting and auto-rollback (including
+restore-failure state clearing, double-failure recovery-copy preservation and
+`confirm_healthy` refusing to delete `.old`/`.broken` when the executable is
+missing), `rollback_unconfirmed` success/false paths, failed-version startup
+guard and "Restart now", version-gated `.old` retention/`confirm_healthy`
+(unlocking the old version keeps the loop guard), `cleanup_stale` (including
+`.broken`), rollback-both-fail guidance, and `restart_command` args/cwd wiring
+in temporary directories (including Unix executable permissions). No test spawns
+`curl` or any other process.

@@ -2240,6 +2240,7 @@ mod live {
         RateLimited,
         Candidate,
         BadSignature,
+        InvalidRelease,
     }
 
     struct FakeHttp {
@@ -2308,6 +2309,13 @@ mod live {
                         Ok(vec![0u8; 64])
                     } else {
                         Ok(b"payload".to_vec())
+                    }
+                }
+                FakeMode::InvalidRelease => {
+                    if url.contains("/releases/latest") {
+                        Ok(b"{ not json".to_vec())
+                    } else {
+                        Err(UpdError::Transport("unexpected download in test".into()))
                     }
                 }
             }
@@ -4165,6 +4173,7 @@ mod live {
                 &UpdateApplyOutcome::Applied {
                     version: FAKE_VERSION.into(),
                     exe: PathBuf::from("x"),
+                    state_path: PathBuf::from("state.json"),
                 }
             ),
             None
@@ -4226,48 +4235,75 @@ mod live {
     }
 
     #[test]
+    fn restart_failure_messages_cover_all_recovery_states() {
+        let error = UpdError::Io(std::io::Error::other("spawn failed"));
+        let exe = Path::new("/opt/rustyterm/rustyterm");
+        let rolled_back = live_updater::restart_failure_message(
+            &error,
+            live_updater::RestartFailureRecovery::RolledBack,
+            exe,
+        );
+        assert!(rolled_back.contains("rolled back"), "{rolled_back}");
+        assert!(rolled_back.contains("previous version"), "{rolled_back}");
+        assert!(rolled_back.contains("spawn failed"), "{rolled_back}");
+        assert!(!rolled_back.contains("Close and reopen"), "{rolled_back}");
+
+        let old_copy = live_updater::restart_failure_message(
+            &error,
+            live_updater::RestartFailureRecovery::OldCopyAvailable,
+            exe,
+        );
+        assert!(old_copy.contains("couldn't restart"), "{old_copy}");
+        assert!(old_copy.contains("must be copied back"), "{old_copy}");
+        assert!(old_copy.contains("restore RustyTerm"), "{old_copy}");
+        assert!(!old_copy.contains("Close and reopen"), "{old_copy}");
+        assert!(!old_copy.contains("rolled back"), "{old_copy}");
+        assert!(
+            old_copy.contains(&format!("{}.old", exe.display())),
+            "{old_copy}"
+        );
+        assert!(old_copy.contains(&exe.display().to_string()), "{old_copy}");
+
+        let manual = live_updater::restart_failure_message(
+            &error,
+            live_updater::RestartFailureRecovery::ManualReopen,
+            exe,
+        );
+        assert!(
+            manual.contains("Close and reopen RustyTerm to finish"),
+            "{manual}"
+        );
+        assert!(!manual.contains("rolled back"), "{manual}");
+        assert!(!manual.contains("must be copied back"), "{manual}");
+        assert!(manual.contains("spawn failed"), "{manual}");
+    }
+
+    #[test]
     fn live_update_worker_respects_throttle_and_classifies_errors() {
         let root = temp_path("updater-worker");
         std::fs::create_dir_all(&root).expect("temp dir");
         let state_path = root.join("updater-state.json");
         let now = 1_800_000_000u64;
 
-        // Automatic check while offline: records the attempt, stays silent, then throttles.
+        // Automatic check while offline: silent, records no state and retries next time.
         let offline = FakeHttp::new(FakeMode::Offline);
         assert_eq!(
             run_update_check(&offline, &state_path, now, "0.2.0", true),
             UpdateCheckOutcome::SilentFailure
         );
         assert_eq!(offline.calls(), 1);
-        let saved = crate::backend::load_state(&state_path);
-        assert_eq!(
-            saved.last_checked_unix,
-            Some(now),
-            "automatic checks record the attempt"
+        assert!(
+            !state_path.exists(),
+            "an offline automatic check does not burn the 24 h throttle"
         );
         assert_eq!(
             run_update_check(&offline, &state_path, now + 60, "0.2.0", true),
-            UpdateCheckOutcome::Skipped
-        );
-        assert_eq!(
-            offline.calls(),
-            1,
-            "the 24 h throttle skips before any request"
-        );
-        // Due again after 24 h.
-        assert_eq!(
-            run_update_check(
-                &offline,
-                &state_path,
-                now + crate::backend::CHECK_INTERVAL_SECS,
-                "0.2.0",
-                true
-            ),
-            UpdateCheckOutcome::SilentFailure
+            UpdateCheckOutcome::SilentFailure,
+            "the next automatic unlock retries after an offline failure"
         );
         assert_eq!(offline.calls(), 2);
 
-        // Rate limit: silent for automatic checks, reported for manual ones.
+        // Rate limit: silent for automatic checks, reported for manual ones, never recorded.
         let limited = FakeHttp::new(FakeMode::RateLimited);
         let rate_path = root.join("rate.json");
         assert_eq!(
@@ -4275,22 +4311,51 @@ mod live {
             UpdateCheckOutcome::SilentFailure
         );
         assert_eq!(
-            run_update_check(&limited, &rate_path, now + 10, "0.2.0", false),
+            run_update_check(&limited, &rate_path, now + 10, "0.2.0", true),
+            UpdateCheckOutcome::SilentFailure,
+            "rate limiting does not burn the throttle"
+        );
+        assert_eq!(limited.calls(), 2);
+        assert_eq!(
+            run_update_check(&limited, &rate_path, now + 20, "0.2.0", false),
             UpdateCheckOutcome::Failed(RATE_LIMITED_MESSAGE.into())
         );
+        assert_eq!(limited.calls(), 3);
+        assert!(
+            !rate_path.exists(),
+            "rate-limit failures never write a throttle timestamp"
+        );
 
-        // Manual check ignores the throttle, records the check time and reports offline.
+        // Invalid release metadata is a completed API response and records the throttle.
+        let invalid_http = FakeHttp::new(FakeMode::InvalidRelease);
+        let invalid_path = root.join("invalid.json");
+        let outcome = run_update_check(&invalid_http, &invalid_path, now + 400, "0.2.0", true);
+        assert!(
+            matches!(outcome, UpdateCheckOutcome::Failed(_)),
+            "{outcome:?}"
+        );
+        assert_eq!(
+            crate::backend::load_state(&invalid_path).last_checked_unix,
+            Some(now + 400)
+        );
+        assert_eq!(
+            run_update_check(&invalid_http, &invalid_path, now + 410, "0.2.0", true),
+            UpdateCheckOutcome::Skipped
+        );
+        assert_eq!(invalid_http.calls(), 1);
+
+        // Manual check ignores the throttle and reports offline without recording the attempt.
         assert_eq!(
             run_update_check(&offline, &state_path, now + 120, "0.2.0", false),
             UpdateCheckOutcome::Failed(OFFLINE_MESSAGE.into())
         );
         assert_eq!(offline.calls(), 3);
-        assert_eq!(
-            crate::backend::load_state(&state_path).last_checked_unix,
-            Some(now + 120)
+        assert!(
+            !state_path.exists(),
+            "a failed manual check does not update the throttle"
         );
 
-        // A candidate release is parsed with the real upstream parser (fake transport only).
+        // Completed checks (candidate or up-to-date) record the timestamp and start the throttle.
         let candidate_http = FakeHttp::new(FakeMode::Candidate);
         let found = run_update_check(&candidate_http, &state_path, now + 200, "0.2.0", false);
         let UpdateCheckOutcome::Candidate(candidate) = found else {
@@ -4299,11 +4364,31 @@ mod live {
         assert_eq!(candidate.version, FAKE_VERSION);
         assert_eq!(candidate.html_url, FAKE_HTML_URL);
         assert_eq!(candidate.notes, FAKE_NOTES);
-        // Already on the release version → up to date.
+        assert_eq!(
+            crate::backend::load_state(&state_path).last_checked_unix,
+            Some(now + 200)
+        );
+        assert_eq!(
+            run_update_check(&candidate_http, &state_path, now + 250, "0.2.0", true),
+            UpdateCheckOutcome::Skipped,
+            "an automatic check after a completed one is throttled"
+        );
+        assert_eq!(candidate_http.calls(), 1);
+        // Already on the release version → up to date, still records the completed check.
         assert_eq!(
             run_update_check(&candidate_http, &state_path, now + 300, FAKE_VERSION, false),
             UpdateCheckOutcome::UpToDate
         );
+        assert_eq!(
+            crate::backend::load_state(&state_path).last_checked_unix,
+            Some(now + 300)
+        );
+        assert_eq!(candidate_http.calls(), 2);
+        assert_eq!(
+            run_update_check(&candidate_http, &state_path, now + 310, FAKE_VERSION, true),
+            UpdateCheckOutcome::Skipped
+        );
+        assert_eq!(candidate_http.calls(), 2);
 
         // Bad signature: verified failure and nothing staged next to the executable.
         let exe_dir = root.join("fake-install");
@@ -4356,6 +4441,8 @@ mod live {
                 staged_version: Some(FAKE_VERSION.into()),
                 failed_version: Some(FAKE_VERSION.into()),
                 applied_version: None,
+                pending_version: None,
+                pending_launches: 0,
             },
         )
         .expect("state");
@@ -4365,6 +4452,7 @@ mod live {
             UpdateApplyOutcome::Applied {
                 version: FAKE_VERSION.into(),
                 exe: apply_exe.clone(),
+                state_path: apply_state.clone(),
             }
         );
         assert_eq!(std::fs::read(&apply_exe).expect("installed exe"), payload);
@@ -4374,6 +4462,8 @@ mod live {
         );
         let state = crate::backend::load_state(&apply_state);
         assert_eq!(state.applied_version.as_deref(), Some(FAKE_VERSION));
+        assert_eq!(state.pending_version.as_deref(), Some(FAKE_VERSION));
+        assert_eq!(state.pending_launches, 0);
         assert_eq!(state.staged_version, None);
         assert_eq!(
             state.failed_version, None,
@@ -4788,6 +4878,7 @@ mod live {
         );
 
         // Manual Check for updates (Settings button) bypasses the throttle and reports inline.
+        let state_before_manual = crate::backend::load_state(&vault.dir.join("updater-state.json"));
         let offline2 = Arc::new(FakeHttp::new(FakeMode::Offline));
         rt.update(|s, _| s.live_ui.updater.http = offline2.clone());
         rt.click("settings-update-now");
@@ -4813,8 +4904,12 @@ mod live {
         );
         let state_on_disk = crate::backend::load_state(&vault.dir.join("updater-state.json"));
         assert!(state_on_disk.last_checked_unix.is_some());
+        assert_eq!(
+            state_on_disk.last_checked_unix, state_before_manual.last_checked_unix,
+            "a failed manual check does not update the throttle timestamp"
+        );
 
-        // Automatic offline failure is silent: phase back to Idle, no toast.
+        // Automatic offline failure is silent: phase back to Idle, no toast, no throttle.
         rt.update(|s, _| s.live_ui.updater.phase = UpdatePhase::Idle);
         std::fs::remove_file(vault.dir.join("updater-state.json")).expect("reset throttle");
         let offline_auto = Arc::new(FakeHttp::new(FakeMode::Offline));
@@ -4835,10 +4930,13 @@ mod live {
             "no toast for a silent automatic failure"
         );
         assert_eq!(offline_auto.calls(), 1);
+        assert!(
+            !vault.dir.join("updater-state.json").exists(),
+            "an offline automatic check leaves the 24 h throttle unset"
+        );
 
         // Automatic check with auto-download on: the background download fails verification →
         // danger toast + Error phase, nothing staged next to the executable.
-        std::fs::remove_file(vault.dir.join("updater-state.json")).expect("reset throttle");
         rt.click("settings-update-auto");
         rt.frame(DT);
         assert!(vault.service.settings().auto_download_updates);

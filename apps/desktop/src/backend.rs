@@ -28,7 +28,8 @@ pub use rustyterm_updater::{
     ApplyOutcome, CHECK_INTERVAL_SECS, CurlTransport, HttpTransport, UpdateCandidate, UpdateError,
     UpdateState, UpdaterConfig, Version, apply_on_startup, apply_staged, check_due,
     check_for_update, confirm_healthy, current_target, download_and_verify, ensure_writable,
-    load_state, record_checked, restart_into, save_state, sha256_hex, stage_update,
+    load_state, old_path, record_checked, restart_into, rollback_unconfirmed, save_state,
+    sha256_hex, stage_update,
 };
 
 /// Sanity anchor used by the integration tests: the real service crate is linked.
