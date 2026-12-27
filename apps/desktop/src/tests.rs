@@ -3391,9 +3391,10 @@ mod live {
     #[test]
     fn live_host_editor_creates_a_group_inline_and_saves_the_host_with_it() {
         let vault = TempVault::new("host-group");
+        let vault_password = format!("test-{}", Uuid::new_v4());
         vault
             .service
-            .create_vault(LIVE_PASSWORD, false)
+            .create_vault(&vault_password, false)
             .expect("create vault");
         let state = AppState::live_with_service(Arc::clone(&vault.service));
         let mut rt = live_runtime(state);
@@ -3837,9 +3838,10 @@ mod live {
         use super::{drag_terminal_rows, terminal_text_rows};
 
         let vault = TempVault::new("term-selection");
+        let vault_password = format!("test-{}", Uuid::new_v4());
         vault
             .service
-            .create_vault(LIVE_PASSWORD, false)
+            .create_vault(&vault_password, false)
             .expect("create vault");
         let host = vault
             .service
