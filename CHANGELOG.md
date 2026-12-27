@@ -10,6 +10,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Windows executable icon: `apps/desktop/build.rs` embeds `branding/favicon.ico` (16/32/48/256 px) as the PE icon resource using `windres` on GNU or `rc.exe` on MSVC (std-only build script, no new dependencies), so Explorer, the portable raw exe/ZIP, installed executable and shortcuts show the RustyTerm icon instead of the generic executable icon (`rune::set_app_icon` only sets the runtime window icon). `scripts/package-windows.ps1` verifies the extracted 32x32 icon matches `branding/favicon.ico` before packaging. Local `dist` rebuilt: raw exe 23,513,088 B (sha256 `9b758d9fe917b9bfd5a7c8688da6e38552568b2561a9ea3611a1e4176a92c276`), portable ZIP 12,061,593 B (sha256 `0dd8aea49beee961801e794912d1d4a5385a9cf161ef2ab47008b8b525f1d497`), setup 10,145,970 B (sha256 `08c0cb883b4e0b88e0f0e44a3ace26602c548518a6c5718d38144b569435ff2e`). Published immutable `v0.2.0` release assets were built before this fix.
+
 ## [0.2.0] - 2026-12-26
 
 ### Added
