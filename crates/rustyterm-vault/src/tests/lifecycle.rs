@@ -318,9 +318,12 @@ fn master_password_change_works_while_locked() {
 
 #[test]
 fn newer_schema_is_refused_without_touching_the_file() {
-    let tv = TestVault::new();
-    let path = tv.path.clone();
-    drop(tv);
+    // Keep the temp directory alive while opening a second connection: on
+    // Unix, dropping `TestVault` removes the directory even while the old
+    // SQLite handle is being closed, so a later `Connection::open` would fail
+    // with "unable to open database file" instead of testing the schema check.
+    let TestVault { _dir, path, vault } = TestVault::new();
+    drop(vault);
     {
         let conn = Connection::open(&path).unwrap();
         conn.pragma_update(None, "user_version", 2_i64).unwrap();
