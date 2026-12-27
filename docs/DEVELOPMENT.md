@@ -233,6 +233,8 @@ Outputs in `dist/`:
 
 The legacy per-ZIP `.sha256` file is no longer written. Only this version's previous outputs are removed before writing.
 
+**Executable icon:** `apps/desktop/build.rs` embeds `branding/favicon.ico` (16/32/48/256 px) as the PE icon resource using `windres` (`*-pc-windows-gnu`) or the Windows SDK's `rc.exe` (`*-pc-windows-msvc`), so Explorer, the portable exe/ZIP, installed executable and shortcuts show the RustyTerm icon (`rune::set_app_icon` only sets the running window icon). The build script has no extra dependencies and fails on Windows when no resource compiler is found (override with `WINDRES` or `RC`). `scripts/package-windows.ps1` verifies that the 32x32 icon extracted from `target\release\rustyterm.exe` matches `branding\favicon.ico` before packaging.
+
 **Inno Setup:** install it with `scoop bucket add extras; scoop install extras/inno-setup` (Scoop currently provides Inno Setup 7.1.1) or `choco install innosetup`; the script looks for `ISCC.exe` on `PATH`, in `%USERPROFILE%\scoop\apps\inno-setup\current`, `%LOCALAPPDATA%\Programs\Inno Setup 6|7`, and `Program Files (x86)\Inno Setup 6|7`. If it is missing, the script prints a warning and still produces the raw `.exe`, ZIP and `SHA256SUMS.txt`. The release workflow installs Inno Setup and requires the setup executable to exist before publishing.
 
 The installer (`installers/windows/rustyterm.iss`):
@@ -362,6 +364,7 @@ Do not rename these files or change the checksum/signature formats without updat
 |---|---|
 | `cargo`, `just`, `iscc` or another Scoop-installed tool is "not recognized" in a new shell | The shell was opened before the tools were installed. Run `. .\scripts\dev-env.ps1` in that shell (dev-env refreshes `PATH` from the user/machine environment). |
 | Linker errors on Windows, missing `nasm`/`gcc`/`link.exe` | Install the toolchain matching your rustup host: MSVC Build Tools (C++ workload) + NASM for `x86_64-pc-windows-msvc`, or MinGW-w64 + NASM for `x86_64-pc-windows-gnu`. Check `rustup show`. |
+| Windows build fails: "no GNU resource compiler found" or "no MSVC resource compiler (rc.exe) found" | `apps/desktop/build.rs` embeds the executable icon. Install MinGW-w64 binutils (`windres`) for the GNU toolchain or the Windows SDK / Visual Studio C++ build tools (`rc.exe`) for MSVC, or set `WINDRES` / `RC` to the tool path. |
 | `cargo build --locked` fails: lock file needs updating | `Cargo.lock` is out of date (a manifest changed). Run `cargo metadata` / `cargo check` without `--locked` to update it, review the diff and commit the lockfile. |
 | `cargo build --release --locked --no-default-features -p rustyterm` seems slow | Expected: the release profile uses fat LTO + 1 codegen unit + `opt-level = "z"` (~10–15 min clean build). Use debug builds (`cargo run -p rustyterm`) and `cargo check` while iterating; use `-SkipBuild`/`--skip-build` in package scripts when a release binary already exists. |
 | `package-windows.ps1` warns "ISCC.exe (Inno Setup 6+) not found" | Install Inno Setup: `scoop bucket add extras; scoop install extras/inno-setup` or `choco install innosetup`. The setup `.exe` is skipped, the raw exe and ZIP are still produced; release CI requires the setup `.exe`. |

@@ -198,7 +198,8 @@ pub const FONTS: &[&[u8]] = &[
 
 /// App icon (256 px PNG, copied from `branding/icon-256.png`): navy squircle with the white
 /// connected-loop mark and bright-azure cursor. Rune shows it in the title bar, taskbar and
-/// Alt+Tab; installer and shortcut icons come from `branding/favicon.ico`.
+/// Alt+Tab. Explorer and shortcut icons come from the PE icon resource that `build.rs` embeds
+/// from `branding/favicon.ico`; the installer uses the same file (`SetupIconFile`).
 pub const ICON_PNG: &[u8] = include_bytes!("../assets/icon-256.png");
 
 #[must_use]

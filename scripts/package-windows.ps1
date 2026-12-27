@@ -32,6 +32,49 @@ if (-not $SkipBuild) {
 $exe = Join-Path $root 'target\release\rustyterm.exe'
 if (-not (Test-Path -LiteralPath $exe)) { throw "release binary not found: $exe (run without -SkipBuild first)" }
 
+# Guard: the portable exe must carry the PE icon resource compiled from branding\favicon.ico
+# by apps\desktop\build.rs, otherwise Explorer and shortcuts show the generic executable icon.
+# Compare the 32x32 icon Windows extracts from the exe with the 32x32 frame of the source .ico.
+function Assert-EmbeddedIcon {
+    param([string]$ExePath, [string]$IconPath)
+    Add-Type -AssemblyName System.Drawing
+    $exeFull = (Resolve-Path -LiteralPath $ExePath).Path
+    $icoFull = (Resolve-Path -LiteralPath $IconPath).Path
+    $embedded = [System.Drawing.Icon]::ExtractAssociatedIcon($exeFull)
+    if ($null -eq $embedded) { throw "no embedded icon resource found in $ExePath" }
+    try {
+        $reference = [System.Drawing.Icon]::new($icoFull, 32, 32)
+        try {
+            $actual = $embedded.ToBitmap()
+            $expected = $reference.ToBitmap()
+            try {
+                if ($actual.Width -ne $expected.Width -or $actual.Height -ne $expected.Height) {
+                    throw "embedded icon in $ExePath is $($actual.Width)x$($actual.Height), expected $($expected.Width)x$($expected.Height)"
+                }
+                $diff = 0
+                for ($y = 0; $y -lt $actual.Height; $y++) {
+                    for ($x = 0; $x -lt $actual.Width; $x++) {
+                        if ($actual.GetPixel($x, $y).ToArgb() -ne $expected.GetPixel($x, $y).ToArgb()) { $diff++ }
+                    }
+                }
+                if ($diff -ne 0) {
+                    throw "embedded icon in $ExePath does not match $IconPath ($diff of $($actual.Width * $actual.Height) pixels differ)"
+                }
+            } finally {
+                $actual.Dispose()
+                $expected.Dispose()
+            }
+        } finally {
+            $reference.Dispose()
+        }
+    } finally {
+        $embedded.Dispose()
+    }
+}
+
+Assert-EmbeddedIcon -ExePath $exe -IconPath (Join-Path $root 'branding\favicon.ico')
+Write-Host "Verified embedded icon resource in $exe"
+
 $dist = Join-Path $root 'dist'
 New-Item -ItemType Directory -Force -Path $dist | Out-Null
 
