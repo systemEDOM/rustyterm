@@ -147,7 +147,7 @@ Run these before opening a PR and paste commands plus results into the PR templa
 | `just ci` | `fmt-check` + `clippy` + `test` + `deny` |
 | `just build` | `cargo build --release --locked --no-default-features -p rustyterm` |
 | `just ui` | `cargo run -p rustyterm` |
-| `just package` | Windows packaging for version `0.2.0` (see [Building and packaging](#building-and-packaging)) |
+| `just package` | Windows packaging for version `0.2.1` (see [Building and packaging](#building-and-packaging)) |
 
 Useful targeted commands:
 
@@ -210,7 +210,7 @@ The release profile in the root `Cargo.toml` uses fat LTO, 1 codegen unit, `opt-
 
 **Dev/test profile:** the root `Cargo.toml` sets `[profile.dev.package."*"] opt-level = 2`, so dependencies (Rune, wgpu, text shaping) are optimized in debug/test builds while the `rustyterm` crate itself stays unoptimized for fast incremental rebuilds (~9 s). A clean build after changing dependencies or Rune features therefore takes several minutes (~10 min on the reference machine); afterwards `cargo test -p rustyterm` runs in a few seconds and the debug UI behaves much closer to release. `apps/desktop/Cargo.toml` enables only the Rune features the app uses (`cpu-boot`, `native-file-dialog`, `text-edit`, `accessibility`, `png`, `aat`, `autohint`, `tt-hinting`; no media, layer effects or embedded fonts), while the optional app feature `devtools` (default-on for debug/test builds) adds Rune's headless tooling. Release packaging passes `--no-default-features` to omit `devtools`; release builds render CPU-only (`CpuFirst::Only`) while debug builds stay GPU-first so `--snap`/`--tree` evidence is unchanged. See `apps/desktop/INTEGRATION.md` §12. For the lowest RAM, use a release build (`cargo build --release --locked --no-default-features -p rustyterm` or the packaged installer); `RUNE_CPU_FIRST=off` forces the GPU path at runtime for A/B testing.
 
-All package scripts accept a version (without the leading `v`, build metadata is stripped; default `0.2.0` from `Cargo.toml`) and a `--skip-build` / `-SkipBuild` flag to reuse an existing `target/release/rustyterm`. Builds use `cargo build --release --locked --no-default-features -p rustyterm` (the `--no-default-features` flag omits the optional Rune `devtools` app feature used by debug/test builds and headless evidence).
+All package scripts accept a version (without the leading `v`, build metadata is stripped; default `0.2.1` from `Cargo.toml`) and a `--skip-build` / `-SkipBuild` flag to reuse an existing `target/release/rustyterm`. Builds use `cargo build --release --locked --no-default-features -p rustyterm` (the `--no-default-features` flag omits the optional Rune `devtools` app feature used by debug/test builds and headless evidence).
 
 ### Windows x64 (`scripts/package-windows.ps1`)
 
@@ -218,8 +218,8 @@ All package scripts accept a version (without the leading `v`, build metadata is
 . .\scripts\dev-env.ps1
 just package
 # or, for another version / without rebuilding:
-powershell -NoProfile -ExecutionPolicy Bypass -File scripts\package-windows.ps1 -Version 0.2.0
-powershell -NoProfile -ExecutionPolicy Bypass -File scripts\package-windows.ps1 -Version 0.2.0 -SkipBuild
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\package-windows.ps1 -Version 0.2.1
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\package-windows.ps1 -Version 0.2.1 -SkipBuild
 ```
 
 Outputs in `dist/`:
@@ -251,9 +251,9 @@ Run on Linux (not Git Bash):
 
 ```bash
 # build and package
-bash scripts/package-linux.sh 0.2.0
+bash scripts/package-linux.sh 0.2.1
 # reuse target/release/rustyterm (requires the Linux build deps from CI)
-bash scripts/package-linux.sh 0.2.0 --skip-build
+bash scripts/package-linux.sh 0.2.1 --skip-build
 ```
 
 Prerequisites: Linux x86_64 with the Rune desktop build libraries (`libxkbcommon0 libwayland-client0 libxkbcommon-dev libwayland-dev` on Ubuntu), `tar`, `gzip`, `sha256sum`; `dpkg-deb` for the `.deb`.
@@ -274,7 +274,7 @@ The script prints the SHA-256 of every produced file but does not write a combin
 
 ```bash
 # must run on macOS; optional, not a release gate
-bash scripts/package-macos.sh 0.2.0
+bash scripts/package-macos.sh 0.2.1
 ```
 
 Produces `dist/rustyterm-<ver>-macos-<arch>.tar.gz` (`arch` = `x86_64` or `arm64` from `uname -m`) containing `RustyTerm.app/Contents/MacOS/rustyterm`, `Contents/Info.plist` (`CFBundleIdentifier` `com.rustyterm.app`, minimum macOS 11.0, version keys), `Contents/Resources/` (`README.md`, `CHANGELOG.md`, licenses, `SECURITY.md`, OFL texts, `README-FIRST.txt`, optional `rustyterm.png`) and nothing else.
@@ -309,8 +309,8 @@ Only a human maintainer cuts releases; agents and contributors must not create t
 2. Update `CHANGELOG.md`, `PLAN.md` and any docs; set `version` in the root `Cargo.toml` `[workspace.package]` to `X.Y.Z` (and commit the matching `Cargo.lock` changes) via a reviewed PR to `main`.
 3. Tag the reviewed commit on `main` and push the tag:
    ```bash
-   git tag -a v0.2.0 -m "RustyTerm v0.2.0"
-   git push origin v0.2.0
+   git tag -a v0.2.1 -m "RustyTerm v0.2.1"
+   git push origin v0.2.1
    ```
 4. The **Release** workflow runs:
    - **`version`** validates that a tag matches `v<MAJOR>.<MINOR>.<PATCH>` or `v<MAJOR>.<MINOR>.<PATCH>-<prerelease>` (build metadata `+...` is rejected for tags), that `<version>` equals the `Cargo.toml` workspace version, and that the tagged commit is on `main`. `workflow_dispatch` build-only inputs may omit the leading `v` and strip build metadata.

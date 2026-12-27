@@ -1,5 +1,5 @@
 param(
-    [string]$Version = "0.2.0",
+    [string]$Version = "0.2.1",
     [switch]$SkipBuild
 )
 
@@ -10,8 +10,8 @@ param(
 #   dist\SHA256SUMS.txt                              combined checksums for the assets above
 #
 # Usage (from the repo root, after `. .\scripts\dev-env.ps1`):
-#   powershell -NoProfile -ExecutionPolicy Bypass -File scripts/package-windows.ps1 -Version 0.2.0
-#   powershell -NoProfile -ExecutionPolicy Bypass -File scripts/package-windows.ps1 -Version 0.2.0 -SkipBuild
+#   powershell -NoProfile -ExecutionPolicy Bypass -File scripts/package-windows.ps1 -Version 0.2.1
+#   powershell -NoProfile -ExecutionPolicy Bypass -File scripts/package-windows.ps1 -Version 0.2.1 -SkipBuild
 #
 # The release workflow regenerates the combined SHA256SUMS.txt across all platforms.
 

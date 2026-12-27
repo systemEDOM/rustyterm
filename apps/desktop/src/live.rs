@@ -1664,6 +1664,72 @@ impl AppState {
         }
     }
 
+    /// Upsert a group returned by the service by id and keep the vault's display order
+    /// `(sort_order, lowercase name)`. A later `AppEvent::Data` refresh replaces the list from
+    /// the service, so upserting by id never leaves a duplicate behind.
+    fn live_upsert_group(&mut self, group: Group) {
+        if let Some(existing) = self.data.groups.iter_mut().find(|g| g.id == group.id) {
+            *existing = group;
+        } else {
+            self.data.groups.push(group);
+        }
+        self.data.groups.sort_by(|a, b| {
+            a.sort_order.cmp(&b.sort_order).then_with(|| {
+                a.name
+                    .trim()
+                    .to_lowercase()
+                    .cmp(&b.name.trim().to_lowercase())
+            })
+        });
+    }
+
+    /// Live inline group creation from the host editor: `AppService::create_group` persists the
+    /// group, then the local snapshot and `host_form.group_id` are updated. Validation and
+    /// service errors stay inline under the field; the sheet never closes.
+    pub fn live_host_add_group(&mut self, tx: &mut Tx) {
+        self.host_form.group_error = None;
+        let Some(name) = self.host_new_group_name() else {
+            if let Some(err) = self.host_form.group_error.clone() {
+                tx.announce(err, LiveRegion::Assertive);
+            }
+            return;
+        };
+        let Some(service) = self.live_service() else {
+            self.host_form.group_error = Some("The vault is not open.".into());
+            return;
+        };
+        self.note_activity();
+        match service.create_group(&name) {
+            Ok(group) => {
+                self.live_upsert_group(group.clone());
+                self.host_form.group_id = Some(group.id);
+                self.host_form.new_group.replace_text("");
+                self.host_form.group_error = None;
+                self.push_toast(ToastKind::Success, "Group added and selected");
+                tx.announce(
+                    format!("Group {} added and selected", group.name),
+                    LiveRegion::Polite,
+                );
+            }
+            Err(err) => {
+                let message = err.to_string();
+                self.host_form.group_error = Some(if message.contains("already exists") {
+                    format!("A group named \"{name}\" already exists.")
+                } else if message.contains("at most") {
+                    format!(
+                        "Group names can be at most {} characters.",
+                        rustyterm_core::MAX_NAME_LEN
+                    )
+                } else if message.contains("control characters") {
+                    "Group names can't contain control characters.".into()
+                } else {
+                    format!("Couldn't add the group: {message}")
+                });
+                tx.announce("The group could not be added.", LiveRegion::Assertive);
+            }
+        }
+    }
+
     /// Live host save: reads and clears the write-only password field, then calls
     /// `save_host` (new) or `update_host` (edit). Service errors stay on the sheet.
     pub fn live_host_save(&mut self, connect: bool, tx: &mut Tx) {
@@ -1724,6 +1790,8 @@ impl AppState {
                 self.live_upsert_host(host.clone());
                 self.host_form.confirm_delete = false;
                 self.host_form.action_error = None;
+                self.host_form.new_group.replace_text("");
+                self.host_form.group_error = None;
                 self.overlay = Overlay::None;
                 self.push_toast(ToastKind::Success, "Host saved");
                 if connect {

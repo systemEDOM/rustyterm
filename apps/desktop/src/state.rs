@@ -206,6 +206,11 @@ pub struct HostForm {
     pub auth: AuthMethod,
     pub key_id: Option<Uuid>,
     pub group_id: Option<Uuid>,
+    /// Inline "new group" name from the Organization section (draft only; cleared on add,
+    /// cancel, save and when the editor opens).
+    pub new_group: TextEdit,
+    /// Inline error for creating a group from the Organization section.
+    pub group_error: Option<String>,
     pub favorite: bool,
     pub show_password: bool,
     pub errors: HostErrors,
@@ -227,6 +232,8 @@ impl Default for HostForm {
             auth: AuthMethod::Password,
             key_id: None,
             group_id: None,
+            new_group: TextEdit::new(""),
+            group_error: None,
             favorite: false,
             show_password: false,
             errors: HostErrors::default(),
@@ -703,7 +710,8 @@ pub struct AppState {
     pub fwd_running: Vec<Uuid>,
     pub toasts: Vec<Toast>,
     pub next_toast_id: usize,
-    /// Demo clipboard used by the terminal's Ctrl+Shift+C / Ctrl+Shift+V.
+    /// Demo clipboard used by the terminal's copy/paste shortcuts (Ctrl/Cmd+C and Ctrl/Cmd+V,
+    /// with Ctrl/Cmd+Shift+C/V still supported).
     pub clip: String,
     /// `Some` when this window talks to a real `AppService` (live mode); `None` is the demo backend.
     pub live: Option<LiveBackend>,
@@ -812,6 +820,8 @@ impl AppState {
         match self.overlay {
             Overlay::HostEditor => {
                 self.host_form.confirm_delete = false;
+                self.host_form.new_group.replace_text("");
+                self.host_form.group_error = None;
             }
             Overlay::Keychain => {
                 self.keychain.confirm_remove = false;
@@ -1570,12 +1580,25 @@ impl AppState {
     /// Key routing for a focused terminal. Unhandled keys (PageUp/PageDown, shortcuts) return
     /// `false` so the scroll viewport, window default button, or `AppSpec::on_key` can take them.
     pub fn terminal_key(&mut self, tab_id: usize, ev: &KeyEvent, tx: &mut Tx) -> bool {
-        // Shortcuts are checked first, matching terminal emulators.
-        if ev.is_command('c') && ev.mods.shift {
-            self.terminal_copy(tab_id, tx);
-            return true;
+        // Shortcuts are checked first, matching terminal emulators. `is_command` is the primary
+        // platform modifier: Ctrl on Windows/Linux, Cmd on macOS. Alt is excluded so AltGr
+        // (Ctrl+Alt) text on Windows stays shell input instead of pasting.
+        if ev.is_command('c') && !ev.mods.alt {
+            if ev.mods.shift {
+                // Ctrl/Cmd+Shift+C: the selected text when there is one, else the visible buffer.
+                if !self.copy_selection(tx) {
+                    self.terminal_copy(tab_id, tx);
+                }
+                return true;
+            }
+            // Ctrl/Cmd+C: a non-empty text selection copies; with none the key keeps its shell
+            // meaning (live: SIGINT to the remote; demo: cancel the current line).
+            if self.copy_selection(tx) {
+                return true;
+            }
         }
-        if ev.is_command('v') && ev.mods.shift {
+        if ev.is_command('v') && !ev.mods.alt {
+            // Ctrl/Cmd+V and Ctrl/Cmd+Shift+V paste (bracketed paste aware for live shells).
             self.terminal_paste(tab_id, tx);
             return true;
         }
@@ -1652,6 +1675,26 @@ impl AppState {
             Key::Tab => true,
             _ => false,
         }
+    }
+
+    /// Copies Rune's active terminal text selection, if any, and returns whether it copied
+    /// something. The selection lives in Rune's element tree (selectable terminal rows), so a
+    /// live copy never duplicates terminal contents into app state; only the demo clipboard keeps
+    /// the copied text for its in-memory paste.
+    fn copy_selection(&mut self, tx: &mut Tx) -> bool {
+        let Some(text) = tx.text_selection().map(|sel| sel.text().to_owned()) else {
+            return false;
+        };
+        if text.is_empty() {
+            return false;
+        }
+        if !self.is_live() {
+            self.clip.clone_from(&text);
+        }
+        self.note_activity();
+        tx.copy(text);
+        self.push_toast(ToastKind::Info, "Selection copied");
+        true
     }
 
     pub fn terminal_copy(&mut self, tab_id: usize, tx: &mut Tx) {
@@ -1852,6 +1895,8 @@ pub fn host_form_for(host: &Host) -> HostForm {
         auth: host.auth_method,
         key_id: host.key_id,
         group_id: host.group_id,
+        new_group: TextEdit::new(""),
+        group_error: None,
         favorite: host.favorite,
         show_password: false,
         errors: HostErrors::default(),

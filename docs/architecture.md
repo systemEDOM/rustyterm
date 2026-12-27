@@ -199,7 +199,7 @@ Scroll / selection / resize (UI thread)
 
 - Key encoding is done by `rustyterm-terminal` because it depends on terminal modes (application cursor keys, bracketed paste, newline mode). Encoding is cheap and runs before the bounded writer send.
 - Resize ordering is serialized by the app/session handle (terminal grid resized, then `window-change` sent) so grid and remote PTY agree; the status bar shows the current cols × rows.
-- Copy returns text from the terminal worker's selection (soft-wrapped rows are joined without inserting newlines). Paste is sent as one write; multi-line paste confirmation happens in the UI before calling paste when bracketed paste is not active on the remote.
+- Copy uses the Rune UI's selectable text selection over the rendered terminal rows (`Ctrl`/`Cmd+C` copies the selection; `Ctrl`/`Cmd+V` pastes; `Ctrl`/`Cmd+Shift+C/V` remain supported, with `Ctrl+Shift+C` falling back to the visible buffer when nothing is selected) and touches the OS clipboard only on those explicit actions. The terminal engine also exposes selection/text extraction for the worker. Paste is sent as one write; multi-line paste confirmation happens in the UI before calling paste when bracketed paste is not active on the remote.
 - If the UI is busy, snapshots coalesce; if the terminal worker is busy, TCP backpressure applies. No unbounded buffering exists on either side.
 
 ### 5.4 SFTP flow
