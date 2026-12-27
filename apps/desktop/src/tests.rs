@@ -2729,7 +2729,12 @@ mod live {
     const SIZE: (f32, f32) = (1280.0, 800.0);
     const DT: f64 = 1.0 / 60.0;
     const KDF_WAIT_MS: u128 = 180_000;
-    const LIVE_PASSWORD: &str = "calm-harbor-42";
+    /// Synthetic master password for hermetic live vault tests (generated per test process; never a real secret).
+    fn live_password() -> &'static str {
+        static PASSWORD: std::sync::LazyLock<String> =
+            std::sync::LazyLock::new(|| format!("test-{}", Uuid::new_v4()));
+        PASSWORD.as_str()
+    }
     const NEW_PASSWORD: &str = "quiet-harbor-77";
     const EXPORT_PASSWORD: &str = "export-harbor-2026";
 
@@ -3010,9 +3015,9 @@ mod live {
         });
         rt.frame(DT);
         rt.click("onboarding-password");
-        type_text(&mut rt, LIVE_PASSWORD);
+        type_text(&mut rt, live_password());
         rt.click("onboarding-confirm");
-        type_text(&mut rt, LIVE_PASSWORD);
+        type_text(&mut rt, live_password());
         rt.click("onboarding-submit");
         rt.frame(DT);
         assert!(rt.state.is_busy(), "vault creation runs on a worker thread");
@@ -3058,7 +3063,7 @@ mod live {
         let vault = TempVault::new("crud");
         vault
             .service
-            .create_vault(LIVE_PASSWORD, false)
+            .create_vault(live_password(), false)
             .expect("create vault");
         let state = AppState::live_with_service(Arc::clone(&vault.service));
         assert_eq!(state.mode, AppMode::Unlocked);
@@ -3541,7 +3546,7 @@ mod live {
         let vault = TempVault::new("workspace");
         vault
             .service
-            .create_vault(LIVE_PASSWORD, false)
+            .create_vault(live_password(), false)
             .expect("create vault");
         let host_a = vault
             .service
@@ -3680,7 +3685,7 @@ mod live {
         assert!(rt.state.locked.password.text.is_empty());
 
         // Correct password: the saved workspace returns as disconnected tabs, never auto-connected.
-        rt.update(|s, _| s.locked.password = TextEdit::new(LIVE_PASSWORD));
+        rt.update(|s, _| s.locked.password = TextEdit::new(live_password()));
         rt.frame(DT);
         rt.click("locked-unlock");
         rt.frame(DT);
@@ -4329,7 +4334,7 @@ mod live {
         let vault = TempVault::new("security");
         vault
             .service
-            .create_vault(LIVE_PASSWORD, false)
+            .create_vault(live_password(), false)
             .expect("create vault");
         // The user opted out of update checks (fields the current settings UI does not show).
         let mut settings = vault.service.settings();
@@ -4356,7 +4361,7 @@ mod live {
 
         // Master password form: validation errors keep the fields for correction.
         rt.update(|s, _| {
-            s.live_ui.sec.current_pw = TextEdit::new(LIVE_PASSWORD);
+            s.live_ui.sec.current_pw = TextEdit::new(live_password());
             s.live_ui.sec.new_pw = TextEdit::new("short");
             s.live_ui.sec.confirm_pw = TextEdit::new("short");
         });
@@ -4372,7 +4377,7 @@ mod live {
                 .unwrap_or("")
                 .contains("10 characters")
         );
-        assert_eq!(rt.state.live_ui.sec.current_pw.text, LIVE_PASSWORD);
+        assert_eq!(rt.state.live_ui.sec.current_pw.text, live_password());
         rt.update(|s, _| {
             s.live_ui.sec.new_pw = TextEdit::new(NEW_PASSWORD);
             s.live_ui.sec.confirm_pw = TextEdit::new("quiet-harbor-78");
@@ -4420,7 +4425,7 @@ mod live {
         // The old password no longer unlocks; the new one does.
         vault.service.lock().expect("lock");
         assert!(
-            vault.service.unlock(LIVE_PASSWORD, false).is_err(),
+            vault.service.unlock(live_password(), false).is_err(),
             "old master password is rejected"
         );
         assert!(
@@ -4469,7 +4474,7 @@ mod live {
         let vault_a = TempVault::new("export");
         vault_a
             .service
-            .create_vault(LIVE_PASSWORD, false)
+            .create_vault(live_password(), false)
             .expect("create a");
         vault_a
             .service
@@ -4546,7 +4551,7 @@ mod live {
         let vault_b = TempVault::new("import");
         vault_b
             .service
-            .create_vault(LIVE_PASSWORD, false)
+            .create_vault(live_password(), false)
             .expect("create b");
         let state_b = AppState::live_with_service(Arc::clone(&vault_b.service));
         let mut rt_b = live_runtime(state_b);
@@ -4738,7 +4743,7 @@ mod live {
         let vault = TempVault::new("openssh");
         vault
             .service
-            .create_vault(LIVE_PASSWORD, false)
+            .create_vault(live_password(), false)
             .expect("create vault");
         // Same natural key as the config's "web" entry: importing replaces it in place.
         vault
@@ -4848,7 +4853,7 @@ mod live {
         let vault = TempVault::new("keyfile");
         vault
             .service
-            .create_vault(LIVE_PASSWORD, false)
+            .create_vault(live_password(), false)
             .expect("create vault");
         let state = AppState::live_with_service(Arc::clone(&vault.service));
         let mut rt = live_runtime(state);
@@ -4922,7 +4927,7 @@ mod live {
         let vault = TempVault::new("sftp");
         vault
             .service
-            .create_vault(LIVE_PASSWORD, false)
+            .create_vault(live_password(), false)
             .expect("create vault");
         let host = vault
             .service
@@ -5681,7 +5686,7 @@ mod live {
         let vault = TempVault::new("updater-ui");
         vault
             .service
-            .create_vault(LIVE_PASSWORD, false)
+            .create_vault(live_password(), false)
             .expect("create vault");
         let mut settings = vault.service.settings();
         settings.check_updates_on_startup = false;
@@ -5896,7 +5901,7 @@ mod live {
         let vault = TempVault::new("updater-settings");
         vault
             .service
-            .create_vault(LIVE_PASSWORD, false)
+            .create_vault(live_password(), false)
             .expect("create vault");
         // Start opted out of updates with a non-default font family to prove preservation.
         let mut base = vault.service.settings();
@@ -6382,7 +6387,7 @@ mod live {
         let vault = TempVault::new("dnd");
         vault
             .service
-            .create_vault(LIVE_PASSWORD, false)
+            .create_vault(live_password(), false)
             .expect("create vault");
         let host = vault
             .service
@@ -6874,7 +6879,7 @@ mod live {
         let vault = TempVault::new("row-drag");
         vault
             .service
-            .create_vault(LIVE_PASSWORD, false)
+            .create_vault(live_password(), false)
             .expect("create vault");
         let host = vault
             .service
@@ -7378,7 +7383,7 @@ mod live {
         let vault = TempVault::new("files-dock");
         vault
             .service
-            .create_vault(LIVE_PASSWORD, false)
+            .create_vault(live_password(), false)
             .expect("create vault");
         let save_host = |label: &str, port: u16| {
             vault
@@ -7625,7 +7630,7 @@ mod live {
         let vault = TempVault::new("files-dock-narrow");
         vault
             .service
-            .create_vault(LIVE_PASSWORD, false)
+            .create_vault(live_password(), false)
             .expect("create vault");
         let host = vault
             .service
