@@ -9,8 +9,8 @@
 //! out once per frame and reports its size so the pane can be resized.
 
 use rune::{
-    Color, Cursor, El, KeyEvent, ScrollSpec, Span, TextStyle, Tx, WheelEvent, col, el, memo, rich,
-    row, text,
+    Color, Cursor, El, KeyEvent, ScrollSpec, SelectionStyle, Span, TextStyle, Tx, WheelEvent, col,
+    el, memo, rich, row, text,
 };
 
 use std::hash::{Hash, Hasher};
@@ -21,6 +21,24 @@ use crate::state::{AppMode, AppState, Overlay};
 use crate::terminal::{ConnStatus, Line, Run, Tab, prompt_runs};
 use crate::theme::{Palette, ts};
 use crate::ui::{BtnKind, btn};
+
+// ---------------------------------------------------------------------------------------------
+// Selection
+// ---------------------------------------------------------------------------------------------
+
+/// Highlight and ink for selected terminal text, from the always-dark terminal token table
+/// (`terminal.selection.bg` / `terminal.selection.fg` in `branding/tokens.json`).
+fn terminal_selection_style(t: &Palette) -> SelectionStyle {
+    SelectionStyle::new(t.term_sel_bg)
+        .ink(t.term_sel_fg)
+        .inactive(t.term_sel_bg, Some(t.term_sel_fg))
+}
+
+/// Makes a shaped terminal text row selectable with the brand terminal selection colours.
+fn selectable_text(el: El, t: &Palette) -> El {
+    el.selectable(true)
+        .selection_style(terminal_selection_style(t))
+}
 
 // ---------------------------------------------------------------------------------------------
 // Demo terminal
@@ -56,7 +74,10 @@ pub fn line_el(line: &Line, t: &Palette, style: TextStyle) -> El {
     if content.is_empty() {
         content.push(' ');
     }
-    rich(content, spans).font(style).color(t.term_fg).nowrap()
+    selectable_text(
+        rich(content, spans).font(style).color(t.term_fg).nowrap(),
+        t,
+    )
 }
 
 /// The prompt plus editable input, with the cursor cell highlighted (block when the terminal has
@@ -111,7 +132,10 @@ pub fn input_line_el(tab: &Tab, t: &Palette, style: TextStyle, focused: bool) ->
         spans.push(Span::new(rest_start, rest_end).color(t.term_fg));
     }
 
-    rich(content, spans).font(style).color(t.term_fg).nowrap()
+    selectable_text(
+        rich(content, spans).font(style).color(t.term_fg).nowrap(),
+        t,
+    )
 }
 
 fn demo_connecting_surface(tab: &Tab) -> El {
@@ -158,7 +182,8 @@ fn demo_surface(app: &AppState, tab: &Tab, t: &Palette, focused: bool) -> El {
                 .key(format!("term-lines-{tab_id}"))
                 .w_full()
                 .items_start()
-                .gap(0.0);
+                .gap(0.0)
+                .selection_group(true);
             for line in &tab.lines {
                 body = body.child(line_el(line, t, style));
             }
@@ -167,7 +192,7 @@ fn demo_surface(app: &AppState, tab: &Tab, t: &Palette, focused: bool) -> El {
             col().key(format!("term-{tab_id}"))
                 .role("textbox")
                 .label(format!("Terminal session {}@{}", tab.profile.username, tab.profile.label))
-                .help("Type to run demo commands. Ctrl+Shift+C copies the buffer, Ctrl+Shift+V pastes, Ctrl+L clears, Ctrl+C cancels the line.")
+                .help("Type to run demo commands. Drag to select text; Ctrl+C copies the selection or cancels the line, Ctrl+V pastes, Ctrl+Shift+C copies the buffer, Ctrl+L clears.")
                 .focusable(true)
                 .cursor(Cursor::Text)
                 .w_full()
@@ -367,7 +392,7 @@ fn live_grid(
         h.finish()
     };
     memo(format!("term-lines-{tab_id}"), version, move || {
-        let mut body = col().w_full().items_start().gap(0.0);
+        let mut body = col().w_full().items_start().gap(0.0).selection_group(true);
         for (row, line) in snapshot.lines.iter().enumerate() {
             let cursor = snapshot.cursor.filter(|cur| cur.row == row).map(|cur| {
                 let block = focused && cur.style == CursorStyle::Block;
@@ -441,7 +466,10 @@ fn live_grid(
             if content.is_empty() {
                 content.push(' ');
             }
-            body = body.child(rich(content, spans).font(style).color(t.term_fg).nowrap());
+            body = body.child(selectable_text(
+                rich(content, spans).font(style).color(t.term_fg).nowrap(),
+                t,
+            ));
         }
         body
     })
@@ -676,7 +704,7 @@ fn live_surface(app: &AppState, tab: &Tab, focused: bool) -> El {
                     "Terminal session {}@{}",
                     tab.profile.username, tab.profile.label
                 ),
-                "Connected shell. Type to send keys, Ctrl+Shift+C copies the visible buffer, Ctrl+Shift+V pastes, Page Up/Down scrolls history.",
+                "Connected shell. Type to send keys, drag to select text; Ctrl+C copies the selection (with none, sends SIGINT) and Ctrl+V pastes, Ctrl+Shift+C copies the visible buffer, Page Up/Down scrolls history.",
                 true,
             )
         }

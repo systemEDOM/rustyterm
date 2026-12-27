@@ -1,7 +1,7 @@
 ; RustyTerm - Windows x64 per-user installer (Inno Setup 6 or newer).
 ;
 ; Built by scripts/package-windows.ps1 or the Release workflow:
-;   ISCC.exe /DAppVersion=0.2.0 installers\windows\rustyterm.iss
+;   ISCC.exe /DAppVersion=0.2.1 installers\windows\rustyterm.iss
 ; Output: ..\..\dist\rustyterm-<version>-windows-x64-setup.exe
 ;
 ; Design notes:
@@ -16,7 +16,7 @@
 ;   (no elevation prompt, does not launch the app).
 
 #ifndef AppVersion
-  #define AppVersion "0.2.0"
+  #define AppVersion "0.2.1"
 #endif
 
 #define AppName "RustyTerm"

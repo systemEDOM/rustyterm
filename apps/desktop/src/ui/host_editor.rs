@@ -443,21 +443,78 @@ pub fn host_editor_overlay(s: &AppState, t: &Palette) -> El {
         );
     }
 
+    // Inline "create group" row: a fresh vault has no groups, so the Organization section lets
+    // the user name and select a new group without leaving the host sheet.
+    let group_help = if s.data.groups.is_empty() {
+        "No groups yet. This host stays ungrouped unless you create a group below."
+    } else {
+        "Optional. Choose a group to organize hosts in the sidebar, or create one here."
+    };
+    let mut new_group_input = text_field(t, &f.new_group)
+        .key("host-new-group")
+        .label("New group name")
+        .help("Name a new group for this host. Press Enter or use Add group; the new group is selected for this host.")
+        .placeholder("Production", t.faint)
+        .invalid(f.group_error.is_some())
+        .grow(1.0)
+        .min_w(0.0)
+        .on_edit(|s: &mut AppState| &mut s.host_form.new_group)
+        .on_input_change(|s: &mut AppState, _| s.host_form.group_error = None)
+        .on_submit(|s: &mut AppState, tx: &mut Tx| s.host_add_group(tx));
+    if f.group_error.is_some() {
+        new_group_input = new_group_input.described_by("host-group-error");
+    }
+    let add_group_btn = btn_sm_icon(
+        t,
+        "host-add-group",
+        "Add group",
+        Icon::Plus,
+        BtnKind::Subtle,
+    )
+    .help("Create the group and select it for this host")
+    .on_press(|s: &mut AppState, tx: &mut Tx| s.host_add_group(tx));
+
+    let mut group_field = col()
+        .w_full()
+        .items_start()
+        .gap(5.0)
+        .child(
+            text("Group")
+                .font(ts::LABEL)
+                .color(t.text_soft)
+                .a11y_hidden(),
+        )
+        .child(
+            text(group_help)
+                .key("host-group-help")
+                .font(ts::SMALL)
+                .color(t.muted)
+                .wrap(),
+        )
+        .child(group_chips)
+        .child(
+            row()
+                .key("host-group-create")
+                .w_full()
+                .items_center()
+                .gap(6.0)
+                .child(new_group_input)
+                .child(add_group_btn),
+        );
+    if let Some(err) = &f.group_error {
+        group_field = group_field.child(
+            text(err.clone())
+                .key("host-group-error")
+                .role("alert")
+                .font(ts::SMALL)
+                .color(t.danger_text)
+                .wrap(),
+        );
+    }
+
     body = body
         .child(form_section(t, "Organization"))
-        .child(
-            col()
-                .w_full()
-                .items_start()
-                .gap(5.0)
-                .child(
-                    text("Group")
-                        .font(ts::LABEL)
-                        .color(t.text_soft)
-                        .a11y_hidden(),
-                )
-                .child(group_chips),
-        )
+        .child(group_field)
         .child(field(
             t,
             "host-tags",

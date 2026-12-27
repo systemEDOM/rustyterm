@@ -5,14 +5,25 @@ All notable changes to RustyTerm are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-> **v0.2.0** was released on 2026-12-26. `[Unreleased]` tracks changes after
+> **v0.2.1** was released on 2026-12-27. `[Unreleased]` tracks changes after
 > that release; live task status and evidence are in [PLAN.md](PLAN.md).
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-27
+
+### Added
+
+- Host groups can now be created and assigned directly from the Host editor: the Organization section explains that Group is optional, lists `No group` and existing groups as selectable chips, and adds an inline new-group row (`New group name` + `Add group`, Enter submits). New groups are validated inline (empty, duplicate case-insensitively, length/control chars), persisted through the live vault (`AppService::create_group`) or in-memory in demo mode, automatically selected for the host, announced/toasted ("Group added and selected"), and appear in the sidebar filters/sections after saving. Cancelling the editor discards only the group draft; rename/reorder/delete and a separate group manager remain future work.
+
 ### Fixed
 
-- Windows executable icon: `apps/desktop/build.rs` embeds `branding/favicon.ico` (16/32/48/256 px) as the PE icon resource using `windres` on GNU or `rc.exe` on MSVC (std-only build script, no new dependencies), so Explorer, the portable raw exe/ZIP, installed executable and shortcuts show the RustyTerm icon instead of the generic executable icon (`rune::set_app_icon` only sets the runtime window icon). `scripts/package-windows.ps1` verifies the extracted 32x32 icon matches `branding/favicon.ico` before packaging. Local `dist` rebuilt: raw exe 23,513,088 B (sha256 `9b758d9fe917b9bfd5a7c8688da6e38552568b2561a9ea3611a1e4176a92c276`), portable ZIP 12,061,593 B (sha256 `0dd8aea49beee961801e794912d1d4a5385a9cf161ef2ab47008b8b525f1d497`), setup 10,145,970 B (sha256 `08c0cb883b4e0b88e0f0e44a3ace26602c548518a6c5718d38144b569435ff2e`). Published immutable `v0.2.0` release assets were built before this fix.
+- Check for updates / auto-update no longer opens a terminal window on Windows: `rustyterm-updater` spawns the system `curl` with `CREATE_NO_WINDOW` (same hardened absolute path/HTTPS-only arguments; stdout/stderr remain piped). The updater worker stays invisible to the user.
+- Terminal text selection and standard copy/paste shortcuts: terminal rows (demo and live) are selectable with the mouse across lines, using the Noche terminal selection tokens (`#1F4E97` background, white ink). `Ctrl+C` / `Cmd+C` copies the selected text (toast "Selection copied"); with no selection, `Ctrl+C` keeps its shell meaning (live: SIGINT to the remote; demo: cancels the current line). `Ctrl+V` / `Cmd+V` pastes through the existing demo/live paths (bracketed-paste aware, AltGr excluded); `Ctrl+Shift+C/V` remain supported, and `Ctrl+Shift+C` falls back to copying the visible buffer when nothing is selected. Window/terminal help text updated.
+- Windows executable icon: `apps/desktop/build.rs` embeds `branding/favicon.ico` (16/32/48/256 px) as the PE icon resource using `windres` on GNU or `rc.exe` on MSVC (std-only build script, no new dependencies), so Explorer, the portable raw exe/ZIP, installed executable and shortcuts show the RustyTerm icon instead of the generic executable icon (`rune::set_app_icon` only sets the runtime window icon). `scripts/package-windows.ps1` verifies the extracted 32x32 icon matches `branding/favicon.ico` before packaging. (`v0.2.0` immutable release assets predate this fix.)
+- Linux CI: `rustyterm-vault` test `newer_schema_is_refused_without_touching_the_file` keeps its `TempDir` alive while SQLite reopens the file, fixing the Linux-only test failure.
+- Test-only: stabilized the OS file-drop hover test against Rune's held file events when background local-directory listing finishes during a drag frame.
+- Release tooling: GitHub Actions dependencies refreshed to `actions/checkout` v7.0.1, `actions/upload-artifact` v7.0.2 and `actions/download-artifact` v8.0.2 (pinned by commit SHA; Node 24 runtime; same workflow inputs).
 
 ## [0.2.0] - 2026-12-26
 
@@ -59,5 +70,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Library crates (`core`, `vault`, `terminal`, `ssh`, `app`, `updater`) are implemented with unit, integration, property and end-to-end tests; `apps/desktop` runs the real backend in live mode (demo scenes remain for `--scene`/`RUSTYTERM_DEMO=1`). Known gaps: host-key mismatch replace flow (delete in Known hosts + reconnect instead), quick connect for unsaved hosts saves the host first, SFTP local pane is read-only, SFTP tabs are not persisted, and updater download shows indeterminate progress. The staged-update restart strip and signed update flow are covered by tests; the first signed release is published through the protected `release` workflow. See `PLAN.md` for commands and evidence.
 
-[Unreleased]: https://github.com/systemEDOM/rustyterm/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/systemEDOM/rustyterm/compare/v0.2.1...HEAD
+[0.2.1]: https://github.com/systemEDOM/rustyterm/releases/tag/v0.2.1
 [0.2.0]: https://github.com/systemEDOM/rustyterm/releases/tag/v0.2.0

@@ -36,7 +36,7 @@ use crate::backend::{
 use crate::state::*;
 use crate::terminal::ConnStatus;
 
-/// Running version embedded at compile time (`0.2.0`).
+/// Running version embedded at compile time (workspace version).
 pub const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
 /// Only release page URLs under this prefix may be opened from the updater UI.
 pub const RELEASES_URL_PREFIX: &str = "https://github.com/systemEDOM/rustyterm/releases/";

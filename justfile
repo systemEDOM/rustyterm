@@ -66,4 +66,4 @@ ui-tree:
 
 # Portable Windows x64 release ZIP + SHA-256 in dist/.
 package:
-    powershell -NoProfile -ExecutionPolicy Bypass -File scripts/package-windows.ps1 -Version 0.2.0
+    powershell -NoProfile -ExecutionPolicy Bypass -File scripts/package-windows.ps1 -Version 0.2.1

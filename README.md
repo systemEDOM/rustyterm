@@ -30,7 +30,7 @@ Everything listed here is part of the v0.2 "Workspace" target; see [PLAN.md](PLA
 
 **Hosts, keys and trust**
 
-- Hosts, groups, tags, favorites, snippets, known hosts and forwarding rules, searchable from one place.
+- Hosts, groups, tags, favorites, snippets, known hosts and forwarding rules, searchable from one place. Create or assign a group right in the host editor: the Organization section explains the optional group, lists groups as selectable chips and lets you add a new group inline (it is selected for the host immediately; duplicate or empty names show an inline message).
 - Import OpenSSH private keys or generate Ed25519 keys; fingerprints shown; key material and passphrases sealed.
 - Mandatory host-key verification on every connection: explicit TOFU confirmation for unknown keys and a hard block on mismatches.
 - Known-host entries may be imported from an export as an explicit user decision in the wizard; conflicts for the same host, port and key type keep the local key by default.
@@ -38,7 +38,7 @@ Everything listed here is part of the v0.2 "Workspace" target; see [PLAN.md](PLA
 **Terminal**
 
 - Tabs and split panes backed by a real terminal engine (`alacritty_terminal` behind `rustyterm-terminal`).
-- UTF-8 including wide characters, 256-color and 24-bit color, alternate screen, capped scrollback (10,000 lines default), resize, selection, copy/paste with bracketed-paste support.
+- UTF-8 including wide characters, 256-color and 24-bit color, alternate screen, capped scrollback (10,000 lines default), resize, mouse text selection, and copy/paste with bracketed-paste support. Select text and press `Ctrl+C` / `Cmd+C` to copy it; `Ctrl+V` / `Cmd+V` pastes. With no selection, `Ctrl+C` is sent to the remote shell as SIGINT. `Ctrl+Shift+C/V` remain available (and `Ctrl+Shift+C` copies the visible buffer when nothing is selected).
 - Remote output is untrusted: OSC 52 clipboard writes and OSC 8 links are ignored.
 
 **Import / export**
@@ -86,7 +86,7 @@ Windows 10/11 x64 is the primary platform; CI also builds Linux x64 packages (`.
 
 ## Download and install
 
-Release builds are produced by the [Release workflow](.github/workflows/release.yml) from a `vX.Y.Z` tag and attached to the GitHub Release; the current release is **`v0.2.0`** ([releases](https://github.com/systemEDOM/rustyterm/releases/tag/v0.2.0)). Every release ships `SHA256SUMS.txt` (SHA-256 for every asset except itself and its signature) and the detached Ed25519 signature `SHA256SUMS.txt.sig`.
+Release builds are produced by the [Release workflow](.github/workflows/release.yml) from a `vX.Y.Z` tag and attached to the GitHub Release; the current release is **`v0.2.1`** ([releases](https://github.com/systemEDOM/rustyterm/releases/tag/v0.2.1)). Every release ships `SHA256SUMS.txt` (SHA-256 for every asset except itself and its signature) and the detached Ed25519 signature `SHA256SUMS.txt.sig`.
 
 | Platform | Asset | Notes |
 |---|---|---|

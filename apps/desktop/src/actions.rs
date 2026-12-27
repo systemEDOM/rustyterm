@@ -6,7 +6,8 @@
 
 use rune::{LiveRegion, TextEdit, Tx};
 use rustyterm_core::{
-    AuthMethod, ForwardKind, Host, KnownHost, PortForward, Snippet, SshKey, new_id, now_millis,
+    AuthMethod, ForwardKind, Group, Host, KnownHost, PortForward, Snippet, SshKey, new_id,
+    now_millis,
 };
 use uuid::Uuid;
 
@@ -155,6 +156,8 @@ impl AppState {
         let id = self.host_persist();
         self.push_toast(ToastKind::Success, "Host saved");
         self.host_form.confirm_delete = false;
+        self.host_form.new_group.replace_text("");
+        self.host_form.group_error = None;
         self.overlay = Overlay::None;
         if connect {
             let return_key = self.focus_return_key();
@@ -176,6 +179,83 @@ impl AppState {
 
     pub fn host_select_group(&mut self, id: Option<Uuid>) {
         self.host_form.group_id = id;
+    }
+
+    /// Validate the inline new-group field against the current snapshot: trimmed non-empty,
+    /// case-insensitive duplicate check, and the same length/control-character rules the vault
+    /// applies through `rustyterm_core::validate_name`. On failure sets `group_error`.
+    pub(crate) fn host_new_group_name(&mut self) -> Option<String> {
+        let name = self.host_form.new_group.text.trim().to_owned();
+        if name.is_empty() {
+            self.host_form.group_error = Some("Enter a group name.".into());
+            return None;
+        }
+        let key = name.to_lowercase();
+        if self
+            .data
+            .groups
+            .iter()
+            .any(|g| g.name.trim().to_lowercase() == key)
+        {
+            self.host_form.group_error = Some(format!("A group named \"{name}\" already exists."));
+            return None;
+        }
+        match rustyterm_core::validate_name("group name", &name) {
+            Ok(name) => Some(name),
+            Err(_) => {
+                self.host_form.group_error =
+                    Some(if name.chars().count() > rustyterm_core::MAX_NAME_LEN {
+                        format!(
+                            "Group names can be at most {} characters.",
+                            rustyterm_core::MAX_NAME_LEN
+                        )
+                    } else {
+                        "Group names can't contain control characters.".into()
+                    });
+                None
+            }
+        }
+    }
+
+    /// Create a group from the inline field in the host editor's Organization section and select
+    /// it for the host. Live mode delegates to `live_host_add_group`; demo appends to the
+    /// in-memory data. Other host form fields (including a typed password) are left untouched.
+    pub fn host_add_group(&mut self, tx: &mut Tx) {
+        if self.is_live() {
+            self.live_host_add_group(tx);
+            return;
+        }
+        self.host_form.group_error = None;
+        let Some(name) = self.host_new_group_name() else {
+            if let Some(err) = self.host_form.group_error.clone() {
+                tx.announce(err, LiveRegion::Assertive);
+            }
+            return;
+        };
+        let stamp = now_millis();
+        let sort_order = self
+            .data
+            .groups
+            .iter()
+            .map(|g| g.sort_order)
+            .max()
+            .map_or(0, |max| max + 1);
+        let group = Group {
+            id: new_id(),
+            name: name.clone(),
+            sort_order,
+            created_at: stamp,
+            updated_at: stamp,
+        };
+        self.data.groups.push(group.clone());
+        self.host_form.group_id = Some(group.id);
+        self.host_form.new_group.replace_text("");
+        self.host_form.group_error = None;
+        self.push_toast(ToastKind::Success, "Group added and selected");
+        tx.announce(
+            format!("Group {name} added and selected"),
+            LiveRegion::Polite,
+        );
     }
 
     pub fn host_toggle_favorite(&mut self) {

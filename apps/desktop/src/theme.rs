@@ -139,6 +139,10 @@ pub struct Palette {
     pub term_red: Color,
     pub term_magenta: Color,
     pub term_white: Color,
+    /// Terminal text selection highlight (`themes.dark.terminal.selection.bg`; Noche).
+    pub term_sel_bg: Color,
+    /// Ink for selected terminal text (`themes.dark.terminal.selection.fg`; Noche).
+    pub term_sel_fg: Color,
 }
 
 fn c(r: u8, g: u8, b: u8) -> Color {
@@ -286,6 +290,9 @@ impl Palette {
             term_red: c(0xFF, 0x7A, 0x85),
             term_magenta: c(0xB7, 0x9C, 0xFF),
             term_white: c(0xC9, 0xD8, 0xEE),
+            // The terminal always uses Noche, so selection uses its dark table in both themes.
+            term_sel_bg: c(0x1F, 0x4E, 0x97),
+            term_sel_fg: c(0xFF, 0xFF, 0xFF),
         }
     }
 
@@ -348,6 +355,8 @@ impl Palette {
             term_red: self.term_red,
             term_magenta: self.term_magenta,
             term_white: self.term_white,
+            term_sel_bg: self.term_sel_bg,
+            term_sel_fg: self.term_sel_fg,
         }
     }
 }

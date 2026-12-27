@@ -81,7 +81,7 @@ v0.1 defines the single-user core. v0.2 builds on it; both are required for the 
 | Local port forwarding | Saved rules per host (`-L`), manually started or auto-started with the session, status per rule, cancelled on stop/disconnect; non-loopback bind addresses show an exposure warning |
 | Jump-host chains | Connect through an ordered chain of saved hosts; each hop is authenticated and host-key verified individually |
 | OpenSSH config import (basic) | Import concrete `Host` entries from a user-selected config file into the host plan preview |
-| Groups and identities extras | Group management (create, rename, reorder, delete), keys reusable across hosts with clear usage display |
+| Groups and identities extras | Create groups inline from the Host editor and assign/reassign existing hosts to groups; group rename, reorder, delete and a separate group manager remain future work; keys reusable across hosts with clear usage display |
 | Import/export completion | Preview New/Replace/Skip/Conflict, known-host conflict policy, summary report, caps, transaction rollback guarantees |
 | Drag & drop | **OS file drop:** local files from the OS file manager onto the remote SFTP pane upload into the current remote folder; local paths onto a connected terminal pane insert shell-quoted paths (bracketed paste, not executed); a RustyTerm export file onto the window opens the import preview; hover highlight and rejection feedback; folders are rejected with "Folder transfer isn't supported yet". **In-app row drag in Files:** drag a local file row onto the Remote pane to upload, or a remote file row onto the Local pane to download (floating chip, target outline + hint, Replace flow, Esc cancels, same-pane drops no-op). Multi-row drag is not in v0.2 |
 | Optional v0.2 stretch goals | Opt-in encrypted session logs; dynamic SOCKS5 forwarding (`-D`) as best effort; only shipped if they meet the security and quality bars in `security.md` |
@@ -121,6 +121,7 @@ v0.1 defines the single-user core. v0.2 builds on it; both are required for the 
 - A host is unique by its natural key: lowercase hostname (trailing dot stripped) + port + lowercase username. Labels are display metadata; renaming a host does not create a duplicate.
 - Hostname is stored as entered (trimmed, IPv6 brackets removed); validation accepts DNS names, IPv4 and IPv6 literals.
 - Deleting a key used by one or more hosts is blocked with an explanation of which hosts use it. Deleting a group ungroups its hosts. Deleting a host deletes its forwarding rules.
+- The Host editor's Organization section can create a group inline and select it for the host without leaving the sheet; helper copy makes Group optional and lists existing groups as chips. Saving persists the selected group and the sidebar groups/filters hosts by it; empty or duplicate names show an inline error and never create a duplicate.
 - Default port is 22. `HostInput` rules and limits are defined in `data-formats.md` §2 and enforced by `rustyterm-core`.
 
 ### 5.3 Connections and trust
@@ -143,7 +144,7 @@ v0.1 defines the single-user core. v0.2 builds on it; both are required for the 
 
 - Output is rendered from a terminal engine fed by the SSH channel; the UI renders coalesced snapshots and never parses escape sequences itself.
 - Scrollback is capped (10,000 lines default, configurable 1,000–100,000). Exceeding the cap discards the oldest lines.
-- **Copy** requires a selection and an explicit action (`Ctrl+Shift+C` or context menu). **Paste** is explicit (`Ctrl+Shift+V` or context menu), sends text as-is, and wraps it in bracketed paste when the remote enabled that mode. Without bracketed paste, pasting text containing line breaks asks for confirmation.
+- **Copy** is explicit: select terminal text with the mouse and press `Ctrl+C` / `Cmd+C` (or `Ctrl+Shift+C`, which copies the selection if present or the visible buffer otherwise). With no selection, `Ctrl+C` is sent to the remote as SIGINT. **Paste** is explicit (`Ctrl+V` / `Cmd+V`, `Ctrl+Shift+V` or context menu), sends text as-is, and wraps it in bracketed paste when the remote enabled that mode. Without bracketed paste, pasting text containing line breaks asks for confirmation.
 - OSC 52 (remote clipboard write) is ignored. OSC 8 hyperlinks are not opened from terminal output in v0.2. The local clipboard is never cleared automatically after paste.
 - Snippets can be pasted (same rules as paste) or run (command text plus Enter) from the Snippets panel or command palette.
 - Session titles from the remote (OSC 0/2) update the tab title unless the user renamed the tab; titles are sanitized and length-capped.
@@ -194,7 +195,7 @@ These ship only if they meet the same security and test bars; if not, the UI and
 
 - **Visual identity:** "Navy & Azure" (inspired by the deep-blue, rounded-loop language of omsoft.com.mx; original RustyTerm mark and wordmark): the sidebar is always brand navy, while the rest of the UI follows the system light/dark mode by default ("Noche" dark or "Día" light, manually overridable), Montserrat for UI and JetBrains Mono for terminals/metadata (both bundled, SIL OFL 1.1), terminal edge-to-edge, restrained motion. Full tokens and wireframes in `ui-spec.md`; logo family, palette, typography and voice in `branding/brand-guide.md` and `branding/tokens.json`.
 - **Main workspace:** sidebar (search, quick connect, favorites, groups, hosts) · tab strip · terminal area (single pane or split) · status bar. SFTP, import and settings open as panels or overlays.
-- **Keyboard first:** `Ctrl+K` command palette, `Ctrl+T` new tab, `Ctrl+W` close tab/pane, `Ctrl+Tab` cycle tabs, `Ctrl+Shift+C/V` terminal copy/paste, `Ctrl+Shift+L` lock, `Ctrl+Shift+E` import/export, `Ctrl+Shift+N` or `Ctrl+P` quick connect, `F2` rename host. Full table in `ui-spec.md`.
+- **Keyboard first:** `Ctrl+K` command palette, `Ctrl+T` new tab, `Ctrl+W` close tab/pane, `Ctrl+Tab` cycle tabs, `Ctrl+C` / `Ctrl+V` terminal copy selection / paste (plus `Ctrl+Shift+C/V`), `Ctrl+Shift+L` lock, `Ctrl+Shift+E` import/export, `Ctrl+Shift+N` or `Ctrl+P` quick connect, `F2` rename host. Full table in `ui-spec.md`.
 - **Voice and tone:** concise, active, sentence case, plain language; errors say what happened and what to do next. No vague apologies, no blame, no humor about data loss.
 
 ## 7. Constraints and assumptions

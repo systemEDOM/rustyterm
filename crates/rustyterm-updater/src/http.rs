@@ -177,8 +177,7 @@ impl HttpTransport for CurlTransport {
     ) -> Result<Vec<u8>, UpdateError> {
         let args = self.curl_args(url, accept, max_bytes, timeout_secs)?;
         let program = curl_program()?;
-        let mut child = Command::new(&program)
-            .args(&args)
+        let mut child = curl_command(&program, &args)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -218,6 +217,23 @@ impl HttpTransport for CurlTransport {
             }
         }
     }
+}
+
+/// Builds the `curl` command without ever showing a console window.
+///
+/// RustyTerm is a Windows GUI-subsystem executable; spawning a console child such as
+/// `curl.exe` would otherwise flash or open a terminal window. `CREATE_NO_WINDOW` creates the
+/// console child with no console window while its piped stdout/stderr remain readable.
+fn curl_command(program: &Path, args: &[String]) -> Command {
+    let mut command = Command::new(program);
+    command.args(args);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
+    command
 }
 
 fn spawn_error(program: &Path, error: &io::Error) -> UpdateError {

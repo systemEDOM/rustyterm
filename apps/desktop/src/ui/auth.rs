@@ -186,7 +186,11 @@ fn auth_left(s: &AppState, t: &Palette) -> El {
                         .font(ts::SMALL)
                         .color(t.term_dim),
                 )
-                .child(text("0.2.0").font(ts::MONO_MICRO).color(t.term_dim)),
+                .child(
+                    text(env!("CARGO_PKG_VERSION"))
+                        .font(ts::MONO_MICRO)
+                        .color(t.term_dim),
+                ),
         )
 }
 

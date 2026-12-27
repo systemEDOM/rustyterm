@@ -68,6 +68,74 @@ fn settle(rt: &mut Runtime<AppState>, frames: usize) {
     }
 }
 
+/// A selectable text row inside a terminal: its drawn text, layout rect and current Rune
+/// selection (when any).
+struct TerminalTextRow {
+    text: String,
+    rect: [f32; 4],
+    selected: Option<String>,
+}
+
+/// Visible selectable text rows inside the element keyed `root_key`, in tree order.
+fn terminal_text_rows(rt: &Runtime<AppState>, root_key: &str) -> Vec<TerminalTextRow> {
+    let root = rt
+        .elements()
+        .into_iter()
+        .find(|e| e.key.as_deref() == Some(root_key))
+        .unwrap_or_else(|| panic!("{root_key} not found"));
+    let prefix = format!("{}/", root.path);
+    rt.elements()
+        .into_iter()
+        .filter(|e| {
+            e.path.starts_with(&prefix)
+                && e.role == "text"
+                && e.text.is_some()
+                && e.visible[2] > 1.0
+                && e.visible[3] > 1.0
+        })
+        .map(|e| TerminalTextRow {
+            text: e.text.unwrap_or_default(),
+            rect: e.rect,
+            selected: e.selected,
+        })
+        .collect()
+}
+
+/// Whether the keyed group chip in the host editor paints the selected accent fill (selected
+/// chips have a resolved surface fill; unselected chips are transparent). Settles the chip's
+/// fill transition first so a previous selection isn't caught mid-fade.
+fn chip_selected(rt: &mut Runtime<AppState>, key: &str) -> bool {
+    rt.settle_all();
+    rt.frame(DT);
+    rt.elements()
+        .into_iter()
+        .find(|e| e.key.as_deref() == Some(key))
+        .is_some_and(|e| e.effective_fill.is_some())
+}
+
+/// Pointer drag from `(x0, y0)` to `(x1, y1)` in steps, with frames between moves.
+fn pointer_drag(rt: &mut Runtime<AppState>, (x0, y0): (f32, f32), (x1, y1): (f32, f32)) {
+    rt.pointer_move(x0, y0);
+    rt.pointer_down(x0, y0);
+    rt.frame(DT);
+    for k in 1..=6 {
+        let f = k as f32 / 6.0;
+        rt.pointer_move(x0 + (x1 - x0) * f, y0 + (y1 - y0) * f);
+        rt.frame(DT);
+    }
+    rt.pointer_up(x1, y1);
+    rt.frame(DT);
+}
+
+/// Drags from just inside the start of one terminal text row to just inside the end of another.
+fn drag_terminal_rows(rt: &mut Runtime<AppState>, from: [f32; 4], to: [f32; 4]) {
+    pointer_drag(
+        rt,
+        (from[0] + 1.0, from[1] + from[3] / 2.0),
+        (to[0] + to[2] - 1.0, to[1] + to[3] / 2.0),
+    );
+}
+
 // =============================================================================================
 // Smoke: every scene renders and ships no duplicate keys
 // =============================================================================================
@@ -419,6 +487,192 @@ fn terminal_copy_and_paste_use_the_demo_clipboard() {
         "paste inserted the clip: {input}"
     );
     assert!(!input.contains('\n'));
+}
+
+#[test]
+fn demo_terminal_drag_selection_copies_and_pastes_with_plain_shortcuts() {
+    let mut rt = runtime(scenes::workspace);
+    rt.frame(0.0);
+    rt.frame(DT);
+    let clipboard = rune::clipboard::memory();
+    rt.use_clipboard(&clipboard);
+
+    // Drag across two visible terminal output rows: the first and second `ls` output lines.
+    let rows = terminal_text_rows(&rt, "term-1");
+    let first = rows
+        .iter()
+        .position(|r| r.text.starts_with("logs/"))
+        .unwrap_or_else(|| {
+            panic!(
+                "ls row 1 visible: {:?}",
+                rows.iter().map(|r| &r.text).collect::<Vec<_>>()
+            )
+        });
+    let second = rows
+        .iter()
+        .position(|r| r.text.starts_with("deploy.sh"))
+        .expect("ls row 2 visible");
+    assert!(second > first, "ls rows are consecutive in tree order");
+    let (a, b) = (rows[first].rect, rows[second].rect);
+    drag_terminal_rows(&mut rt, a, b);
+
+    let expected = format!("{}\n{}", rows[first].text, rows[second].text);
+    let selected = rt.selected_text().expect("drag selected terminal text");
+    assert_eq!(
+        selected, expected,
+        "selection spans both rows with a newline"
+    );
+    let rows = terminal_text_rows(&rt, "term-1");
+    assert_eq!(
+        rows[first].selected.as_deref(),
+        Some(rows[first].text.as_str())
+    );
+    assert_eq!(
+        rows[second].selected.as_deref(),
+        Some(rows[second].text.as_str())
+    );
+    assert_eq!(
+        rows[0].selected, None,
+        "rows outside the drag stay unselected"
+    );
+
+    // Plain Ctrl/Cmd+C copies only the selected text, not the whole buffer.
+    let lines_before = rt.state.tabs[0].lines.len();
+    rt.update(|s, _| s.toasts.clear());
+    rt.frame(DT);
+    command(&mut rt, 'c', cmd_mods());
+    assert_eq!(
+        clipboard.text().as_deref().map(String::as_str),
+        Some(expected.as_str()),
+        "Ctrl/Cmd+C copied the selection"
+    );
+    assert_eq!(
+        rt.state.clip, expected,
+        "demo clipboard keeps the selection"
+    );
+    assert!(rt.state.toasts.iter().any(|t| t.text == "Selection copied"));
+    assert!(
+        rt.state
+            .toasts
+            .iter()
+            .all(|t| t.text != "Terminal buffer copied"),
+        "the buffer fallback did not run"
+    );
+    assert_eq!(
+        rt.state.tabs[0].lines.len(),
+        lines_before,
+        "copying did not touch the demo buffer"
+    );
+
+    // Plain Ctrl/Cmd+V pastes that selection into the input line (newlines flattened).
+    command(&mut rt, 'v', cmd_mods());
+    let flattened = expected.replace('\n', " ");
+    assert_eq!(
+        rt.state.tab(1).map(|t| t.input.clone()),
+        Some(flattened.trim().to_owned()),
+        "Ctrl/Cmd+V pasted the copied selection"
+    );
+
+    // Ctrl+Shift+V keeps working through the same path.
+    rt.update(|s, _| {
+        if let Some(tab) = s.tab_mut(1) {
+            tab.input.clear();
+            tab.cursor = 0;
+        }
+        s.toasts.clear();
+    });
+    rt.frame(DT);
+    command(
+        &mut rt,
+        'v',
+        Mods {
+            shift: true,
+            ..cmd_mods()
+        },
+    );
+    assert_eq!(
+        rt.state.tab(1).map(|t| t.input.clone()),
+        Some(flattened.trim().to_owned()),
+        "Ctrl/Cmd+Shift+V pastes too"
+    );
+
+    // Clear the selection: plain Ctrl/Cmd+C now cancels the demo line and copies nothing.
+    rt.update(|_, tx| tx.clear_text_selection());
+    rt.frame(DT);
+    assert_eq!(rt.selected_text(), None, "selection cleared");
+    clipboard.set_text("sentinel");
+    rt.update(|s, _| s.toasts.clear());
+    rt.frame(DT);
+    type_text(&mut rt, "garbage");
+    command(&mut rt, 'c', cmd_mods());
+    let text = rt.state.tabs[0].visible_text();
+    assert!(
+        text.contains("garbage^C"),
+        "Ctrl/Cmd+C with no selection still cancels the line: {text}"
+    );
+    assert_eq!(rt.state.tab(1).map(|t| t.input.as_str()), Some(""));
+    assert_eq!(
+        clipboard.text().as_deref().map(String::as_str),
+        Some("sentinel"),
+        "plain copy with no selection never copies the buffer"
+    );
+    assert!(rt.state.toasts.iter().all(|t| t.text != "Selection copied"));
+
+    // Ctrl/Cmd+Shift+C keeps its buffer fallback when nothing is selected.
+    command(
+        &mut rt,
+        'c',
+        Mods {
+            shift: true,
+            ..cmd_mods()
+        },
+    );
+    let buffer = rt.state.tabs[0].visible_text();
+    assert_eq!(
+        rt.state.clip, buffer,
+        "Ctrl/Cmd+Shift+C copied the visible buffer"
+    );
+    assert_eq!(
+        clipboard.text().as_deref().map(String::as_str),
+        Some(buffer.as_str())
+    );
+    assert!(
+        rt.state
+            .toasts
+            .iter()
+            .any(|t| t.text == "Terminal buffer copied")
+    );
+
+    // Ctrl/Cmd+Shift+C copies the selection when there is one instead of the buffer.
+    let rows = terminal_text_rows(&rt, "term-1");
+    let first = rows
+        .iter()
+        .position(|r| r.text.starts_with("logs/"))
+        .expect("ls row 1 visible");
+    let second = rows
+        .iter()
+        .position(|r| r.text.starts_with("deploy.sh"))
+        .expect("ls row 2 visible");
+    drag_terminal_rows(&mut rt, rows[first].rect, rows[second].rect);
+    let selected = rt.selected_text().expect("second drag selects");
+    assert_eq!(selected, expected);
+    rt.update(|s, _| s.toasts.clear());
+    rt.frame(DT);
+    command(
+        &mut rt,
+        'c',
+        Mods {
+            shift: true,
+            ..cmd_mods()
+        },
+    );
+    assert_eq!(
+        clipboard.text().as_deref().map(String::as_str),
+        Some(selected.as_str()),
+        "Shift chord prefers the selection"
+    );
+    assert_eq!(rt.state.clip, selected);
+    assert!(rt.state.toasts.iter().any(|t| t.text == "Selection copied"));
 }
 
 #[test]
@@ -921,6 +1175,334 @@ fn editing_a_host_updates_it_and_delete_removes_related_rows() {
     assert!(rt.state.host_by_label("prod-web-02").is_none());
     assert_eq!(rt.state.overlay, Overlay::None);
     assert!(rt.find("host-row-prod-web-02").is_none());
+}
+
+#[test]
+fn host_editor_creates_groups_inline_and_saves_the_host_grouped() {
+    let mut rt = runtime(scenes::host_editor_new);
+    rt.frame(0.0);
+    assert_eq!(rt.state.overlay, Overlay::HostEditor);
+
+    // The Organization section explains the chips and offers the inline create row.
+    assert!(rt.find("host-group-help").is_some());
+    assert!(rt.find("host-new-group").is_some());
+    assert!(rt.find("host-add-group").is_some());
+    assert!(rt.find("host-group-none").is_some());
+    assert!(rt.find("host-group-Production").is_some());
+    let help = rt
+        .element_details("host-group-help")
+        .and_then(|d| d.displayed_text().map(str::to_owned))
+        .unwrap_or_default();
+    assert!(
+        help.contains("organize hosts in the sidebar") && help.contains("create one here"),
+        "helper copy explains groups and creating one: {help:?}"
+    );
+    let add_label = rt
+        .elements()
+        .into_iter()
+        .find(|e| e.key.as_deref() == Some("host-add-group"))
+        .and_then(|e| e.label);
+    assert_eq!(add_label.as_deref(), Some("Add group"));
+
+    let groups_before = rt.state.data.groups.len();
+    let hosts_before = rt.state.data.hosts.len();
+
+    // Empty add: inline alert, nothing created, sheet stays open.
+    rt.click("host-add-group");
+    rt.frame(DT);
+    assert_eq!(rt.state.overlay, Overlay::HostEditor);
+    assert_eq!(
+        rt.state.host_form.group_error.as_deref(),
+        Some("Enter a group name.")
+    );
+    assert_eq!(
+        rt.element_details("host-group-error")
+            .and_then(|d| d.displayed_text().map(str::to_owned))
+            .as_deref(),
+        Some("Enter a group name.")
+    );
+    assert_eq!(rt.state.data.groups.len(), groups_before);
+    assert_eq!(rt.state.data.hosts.len(), hosts_before);
+
+    // Whitespace-only and over-long names are rejected inline as well.
+    rt.click("host-new-group");
+    type_text(&mut rt, "   ");
+    rt.click("host-add-group");
+    rt.frame(DT);
+    assert_eq!(
+        rt.state.host_form.group_error.as_deref(),
+        Some("Enter a group name.")
+    );
+    rt.update(|s, _| s.host_form.new_group = rune::TextEdit::new("x".repeat(201)));
+    rt.frame(DT);
+    rt.click("host-add-group");
+    rt.frame(DT);
+    assert_eq!(
+        rt.state.host_form.group_error.as_deref(),
+        Some("Group names can be at most 200 characters.")
+    );
+    assert_eq!(rt.state.data.groups.len(), groups_before);
+
+    // Typing clears the error; Enter adds the group and selects it without saving the host.
+    rt.click("host-new-group");
+    rt.frame(DT);
+    rt.key(KeyEvent {
+        key: Key::Command('a'),
+        mods: cmd_mods(),
+    });
+    rt.frame(DT);
+    type_text(&mut rt, "Edge");
+    rt.frame(DT);
+    assert!(rt.state.host_form.group_error.is_none());
+    assert!(rt.find("host-group-error").is_none());
+    press(&mut rt, Key::Enter);
+    rt.frame(DT);
+    assert_eq!(
+        rt.state.overlay,
+        Overlay::HostEditor,
+        "Enter in the group field must not submit the host form"
+    );
+    assert_eq!(rt.state.data.hosts.len(), hosts_before);
+    assert_eq!(rt.state.data.groups.len(), groups_before + 1);
+    let edge = rt
+        .state
+        .data
+        .groups
+        .iter()
+        .find(|g| g.name == "Edge")
+        .cloned()
+        .expect("Edge group added");
+    assert_eq!(rt.state.data.groups.last().map(|g| g.id), Some(edge.id));
+    assert_eq!(
+        edge.sort_order,
+        rt.state.data.groups[..groups_before]
+            .iter()
+            .map(|g| g.sort_order)
+            .max()
+            .unwrap_or(-1)
+            + 1
+    );
+    assert_eq!(rt.state.host_form.group_id, Some(edge.id));
+    assert!(
+        rt.state.host_form.new_group.text.is_empty(),
+        "input clears after adding"
+    );
+    assert!(rt.state.host_form.group_error.is_none());
+    assert!(
+        rt.state
+            .toasts
+            .iter()
+            .any(|t| t.text == "Group added and selected")
+    );
+    assert!(rt.find("host-group-Edge").is_some());
+    assert!(chip_selected(&mut rt, "host-group-Edge"));
+    assert!(!chip_selected(&mut rt, "host-group-none"));
+
+    // Duplicate (case-insensitive): inline error, no second group, selection unchanged.
+    rt.click("host-new-group");
+    type_text(&mut rt, "production");
+    rt.click("host-add-group");
+    rt.frame(DT);
+    assert_eq!(rt.state.data.groups.len(), groups_before + 1);
+    assert_eq!(rt.state.host_form.group_id, Some(edge.id));
+    assert_eq!(
+        rt.state.host_form.group_error.as_deref(),
+        Some("A group named \"production\" already exists.")
+    );
+    assert_eq!(
+        rt.element_details("host-group-error")
+            .and_then(|d| d.displayed_text().map(str::to_owned))
+            .as_deref(),
+        Some("A group named \"production\" already exists.")
+    );
+    assert_eq!(rt.state.host_form.new_group.text, "production");
+
+    // Editing the name clears the error; clicking Add group creates and selects it.
+    rt.click("host-new-group");
+    rt.frame(DT);
+    rt.key(KeyEvent {
+        key: Key::Command('a'),
+        mods: cmd_mods(),
+    });
+    rt.frame(DT);
+    type_text(&mut rt, "Lab");
+    rt.frame(DT);
+    assert!(rt.state.host_form.group_error.is_none());
+    rt.click("host-add-group");
+    rt.frame(DT);
+    let lab = rt
+        .state
+        .data
+        .groups
+        .iter()
+        .find(|g| g.name == "Lab")
+        .cloned()
+        .expect("Lab group added");
+    assert_eq!(rt.state.data.groups.len(), groups_before + 2);
+    assert_eq!(rt.state.host_form.group_id, Some(lab.id));
+    assert!(rt.state.host_form.new_group.text.is_empty());
+    assert!(chip_selected(&mut rt, "host-group-Lab"));
+    assert!(!chip_selected(&mut rt, "host-group-Edge"));
+
+    // Existing chips keep selecting groups; pick the new one again before saving.
+    let prod_id = rt
+        .state
+        .data
+        .groups
+        .iter()
+        .find(|g| g.name == "Production")
+        .map(|g| g.id)
+        .expect("seeded Production group");
+    rt.click("host-group-Production");
+    rt.frame(DT);
+    assert_eq!(rt.state.host_form.group_id, Some(prod_id));
+    assert!(chip_selected(&mut rt, "host-group-Production"));
+    rt.click("host-group-Lab");
+    rt.frame(DT);
+    assert_eq!(rt.state.host_form.group_id, Some(lab.id));
+
+    // Fill and save the host: it persists with the selected group and the sidebar shows it.
+    rt.click("host-label");
+    type_text(&mut rt, "edge-box");
+    rt.click("host-hostname");
+    type_text(&mut rt, "192.0.2.44");
+    rt.click("host-username");
+    type_text(&mut rt, "deploy");
+    rt.click("host-save");
+    rt.frame(DT);
+    assert_eq!(rt.state.overlay, Overlay::None);
+    let saved = rt
+        .state
+        .host_by_label("edge-box")
+        .expect("host saved")
+        .clone();
+    assert_eq!(saved.group_id, Some(lab.id));
+    assert!(rt.state.host_form.new_group.text.is_empty());
+    assert!(rt.state.host_form.group_error.is_none());
+    assert!(rt.find("host-row-edge-box").is_some());
+    let lab_index = rt
+        .state
+        .data
+        .groups
+        .iter()
+        .position(|g| g.id == lab.id)
+        .expect("Lab in groups");
+    assert!(
+        rt.find(&format!("filter-group-{lab_index}")).is_some(),
+        "sidebar filter chip exists for the new group"
+    );
+    let group_texts = rt
+        .elements()
+        .into_iter()
+        .filter(|e| e.role == "text" && e.text.as_deref() == Some("Lab"))
+        .count();
+    assert!(
+        group_texts >= 2,
+        "filter chip and section header both show Lab: {group_texts}"
+    );
+}
+
+#[test]
+fn editing_a_host_switches_its_group_and_cancel_clears_the_group_draft() {
+    // Taller window so the Organization section (below the SSH key picker in edit mode) is
+    // inside the sheet's scroll viewport and the group chips can be clicked.
+    let mut rt = runtime_sized(scenes::host_editor, (1280.0, 1100.0));
+    rt.frame(0.0);
+    let host_id = rt.state.host_form.editing.expect("editing host");
+    let staging_id = rt
+        .state
+        .data
+        .groups
+        .iter()
+        .find(|g| g.name == "Staging")
+        .map(|g| g.id)
+        .expect("seeded Staging group");
+    let prod_id = rt.state.host_form.group_id.expect("seeded in Production");
+    assert!(chip_selected(&mut rt, "host-group-Production"));
+
+    // Existing chips still switch the selected group for an edited host.
+    rt.click("host-group-Staging");
+    rt.frame(DT);
+    assert_eq!(rt.state.host_form.group_id, Some(staging_id));
+    assert!(chip_selected(&mut rt, "host-group-Staging"));
+    assert!(!chip_selected(&mut rt, "host-group-Production"));
+    rt.click("host-save");
+    rt.frame(DT);
+    assert_eq!(rt.state.overlay, Overlay::None);
+    let saved = rt
+        .state
+        .data
+        .hosts
+        .iter()
+        .find(|h| h.id == host_id)
+        .expect("edited host");
+    assert_eq!(saved.group_id, Some(staging_id));
+    assert_ne!(saved.group_id, Some(prod_id));
+
+    // Reopen, create a group inline (selected for the host), then Cancel: the form draft is
+    // discarded, the created group persists as an empty group and nothing is saved on the host.
+    rt.update(|s, _| s.open_host_editor(Some(host_id), "search-trigger"));
+    rt.frame(DT);
+    assert_eq!(rt.state.host_form.group_id, Some(staging_id));
+    assert!(rt.state.host_form.new_group.text.is_empty());
+    assert!(rt.state.host_form.group_error.is_none());
+    let before = rt.state.data.groups.len();
+    rt.click("host-new-group");
+    type_text(&mut rt, "Edge");
+    rt.click("host-add-group");
+    rt.frame(DT);
+    let edge = rt
+        .state
+        .data
+        .groups
+        .iter()
+        .find(|g| g.name == "Edge")
+        .cloned()
+        .expect("Edge added");
+    assert_eq!(rt.state.data.groups.len(), before + 1);
+    assert_eq!(rt.state.host_form.group_id, Some(edge.id));
+    rt.click("host-cancel");
+    rt.frame(DT);
+    assert_eq!(rt.state.overlay, Overlay::None);
+    assert!(rt.state.host_form.new_group.text.is_empty());
+    assert!(rt.state.host_form.group_error.is_none());
+    let unchanged = rt
+        .state
+        .data
+        .hosts
+        .iter()
+        .find(|h| h.id == host_id)
+        .expect("host");
+    assert_eq!(
+        unchanged.group_id,
+        Some(staging_id),
+        "Cancel never saves the pending group switch"
+    );
+    let edge_index = rt
+        .state
+        .data
+        .groups
+        .iter()
+        .position(|g| g.id == edge.id)
+        .expect("Edge in groups");
+    assert!(
+        rt.find(&format!("filter-group-{edge_index}")).is_some(),
+        "the empty group still appears in the sidebar filter chips"
+    );
+
+    // Reopening starts from a clean group draft; Cancel also clears an inline error.
+    rt.update(|s, _| s.open_host_editor(None, "new-host"));
+    rt.frame(DT);
+    assert_eq!(rt.state.host_form.group_id, None);
+    assert!(rt.state.host_form.new_group.text.is_empty());
+    assert!(rt.state.host_form.group_error.is_none());
+    rt.click("host-add-group");
+    rt.frame(DT);
+    assert!(rt.state.host_form.group_error.is_some());
+    rt.click("host-cancel");
+    rt.frame(DT);
+    assert!(rt.state.host_form.group_error.is_none());
+    assert!(rt.state.host_form.new_group.text.is_empty());
 }
 
 // =============================================================================================
@@ -2116,14 +2698,15 @@ mod live {
     use std::sync::{Arc, Mutex};
     use std::time::{Duration, Instant};
 
-    use rune::{App, Env, Key, KeyEvent, Mods, Runtime, TextEdit};
+    use rune::{App, ClipboardContent, Env, Key, KeyEvent, Mods, Runtime, TextEdit};
+    use rustyterm_app::terminal_worker::TerminalWorker;
     use rustyterm_core::AuthMethod;
     use uuid::Uuid;
 
     use crate::backend::{
         AppPaths, AppService, HostInput, HostKeyInfo, HttpTransport, ImportAction,
         Modifiers as BMods, SftpEntry, SftpKind, SftpStatus, SftpView, TerminalKey as TermKey,
-        ThemePreference, UpdateCandidate, UpdateError as UpdError, VaultStatus,
+        TerminalSnapshot, ThemePreference, UpdateCandidate, UpdateError as UpdError, VaultStatus,
     };
     use crate::live::key_event_to_input;
     use crate::live_dnd::{
@@ -2806,6 +3389,153 @@ mod live {
     }
 
     #[test]
+    fn live_host_editor_creates_a_group_inline_and_saves_the_host_with_it() {
+        let vault = TempVault::new("host-group");
+        vault
+            .service
+            .create_vault(LIVE_PASSWORD, false)
+            .expect("create vault");
+        let state = AppState::live_with_service(Arc::clone(&vault.service));
+        let mut rt = live_runtime(state);
+        rt.frame(0.0);
+
+        // Open a fresh host editor on the empty vault: no groups yet, create row offered.
+        rt.update(|s, _| {
+            let rk = s.focus_return_key();
+            s.open_host_editor(None, rk);
+        });
+        rt.frame(DT);
+        assert_eq!(rt.state.overlay, Overlay::HostEditor);
+        assert!(rt.state.data.groups.is_empty());
+        assert!(rt.find("host-group-none").is_some());
+        assert!(rt.find("host-new-group").is_some());
+        assert!(rt.find("host-add-group").is_some());
+        let help = rt
+            .element_details("host-group-help")
+            .and_then(|d| d.displayed_text().map(str::to_owned))
+            .unwrap_or_default();
+        assert!(
+            help.contains("ungrouped") && help.contains("create a group below"),
+            "empty-vault helper explains the ungrouped state and where to create a group: {help:?}"
+        );
+
+        // Keep a typed password in the draft to prove creating a group leaves it untouched.
+        rt.update(|s, _| {
+            s.host_form.password = TextEdit::new("s3cret-pass");
+        });
+
+        // Empty name: inline error, nothing persisted, sheet stays open.
+        rt.click("host-add-group");
+        rt.frame(DT);
+        assert_eq!(rt.state.overlay, Overlay::HostEditor);
+        assert_eq!(
+            rt.state.host_form.group_error.as_deref(),
+            Some("Enter a group name.")
+        );
+        assert!(vault.service.data().expect("data").groups.is_empty());
+        assert!(rt.find("host-group-error").is_some());
+
+        // Create "Production" with Enter from the input: service persists it, the returned group
+        // is selected for the host and the typed password survives.
+        rt.click("host-new-group");
+        type_text(&mut rt, "Production");
+        rt.frame(DT);
+        assert!(rt.state.host_form.group_error.is_none());
+        rt.key(KeyEvent::from(Key::Enter));
+        rt.frame(DT);
+        assert_eq!(
+            rt.state.overlay,
+            Overlay::HostEditor,
+            "Enter in the group input adds the group instead of saving the host"
+        );
+        let groups = vault.service.data().expect("data").groups;
+        assert_eq!(groups.len(), 1);
+        assert_eq!(groups[0].name, "Production");
+        let group = groups[0].clone();
+        assert_eq!(rt.state.host_form.group_id, Some(group.id));
+        assert_eq!(rt.state.data.groups.len(), 1);
+        assert_eq!(rt.state.data.groups[0].id, group.id);
+        assert!(rt.state.host_form.new_group.text.is_empty());
+        assert!(rt.state.host_form.group_error.is_none());
+        assert_eq!(
+            rt.state.host_form.password.text, "s3cret-pass",
+            "creating a group leaves other host draft fields untouched"
+        );
+        assert!(
+            rt.state
+                .toasts
+                .iter()
+                .any(|t| t.text == "Group added and selected")
+        );
+        assert!(rt.find("host-group-Production").is_some());
+
+        // The queued Data event refreshes the snapshot without duplicating the group or dropping
+        // the selection.
+        assert!(pump_live(&mut rt, 2_000, |s| {
+            s.data.groups.len() == 1 && s.data.groups[0].id == group.id
+        }));
+        rt.frame(DT);
+        assert_eq!(
+            rt.state.data.groups.len(),
+            1,
+            "no duplicate after the Data refresh"
+        );
+        assert_eq!(rt.state.host_form.group_id, Some(group.id));
+
+        // Duplicate (case-insensitive): inline error from the UI validation, one stored group.
+        rt.click("host-new-group");
+        type_text(&mut rt, "production");
+        rt.click("host-add-group");
+        rt.frame(DT);
+        assert_eq!(rt.state.overlay, Overlay::HostEditor);
+        assert_eq!(vault.service.data().expect("data").groups.len(), 1);
+        assert_eq!(rt.state.data.groups.len(), 1);
+        assert_eq!(rt.state.host_form.group_id, Some(group.id));
+        assert_eq!(
+            rt.state.host_form.group_error.as_deref(),
+            Some("A group named \"production\" already exists.")
+        );
+        assert_eq!(
+            rt.element_details("host-group-error")
+                .and_then(|d| d.displayed_text().map(str::to_owned))
+                .as_deref(),
+            Some("A group named \"production\" already exists.")
+        );
+        assert_eq!(rt.state.host_form.new_group.text, "production");
+
+        // Fill the rest of the host (keeping the created group selected) and save.
+        rt.update(|s, _| {
+            s.host_form.label = TextEdit::new("loop-group");
+            s.host_form.hostname = TextEdit::new("127.0.0.1");
+            s.host_form.port = TextEdit::new("1");
+            s.host_form.username = TextEdit::new("tester");
+        });
+        rt.frame(DT);
+        rt.click("host-save");
+        rt.frame(DT);
+        assert_eq!(rt.state.overlay, Overlay::None);
+        let persisted = vault.service.data().expect("data after host save");
+        assert_eq!(persisted.hosts.len(), 1);
+        assert_eq!(persisted.hosts[0].label, "loop-group");
+        assert_eq!(persisted.hosts[0].group_id, Some(group.id));
+        assert_eq!(rt.state.data.hosts.len(), 1);
+        assert_eq!(rt.state.data.hosts[0].group_id, Some(group.id));
+        assert!(rt.state.host_form.new_group.text.is_empty());
+        assert!(rt.state.host_form.group_error.is_none());
+        assert!(
+            rt.state.host_form.password.text.is_empty(),
+            "host password is cleared after submit"
+        );
+
+        // The sidebar shows the new group's filter chip and host section.
+        assert!(rt.find("filter-group-0").is_some());
+        assert!(rt.find("host-row-loop-group").is_some());
+
+        drop(rt);
+        vault.cleanup();
+    }
+
+    #[test]
     fn live_lock_and_unlock_restore_workspace_tabs_as_disconnected_and_close_panes() {
         let vault = TempVault::new("workspace");
         vault
@@ -3068,6 +3798,418 @@ mod live {
                 .unwrap_or("")
                 .contains("couldn't be opened")
         );
+    }
+
+    /// Builds a real terminal grid snapshot with three content rows through a local terminal
+    /// worker thread (no SSH, no network): the same snapshot shape a connected pane publishes.
+    fn synthetic_live_snapshot() -> Arc<TerminalSnapshot> {
+        let worker = TerminalWorker::spawn(48, 6, 64).expect("terminal worker");
+        worker
+            .try_feed(b"live output row one\r\nsecond live row\r\n$ ".to_vec())
+            .expect("feed synthetic output");
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            let snapshot = worker.snapshot();
+            let text: String = snapshot
+                .lines
+                .iter()
+                .map(|line| {
+                    line.spans
+                        .iter()
+                        .map(|s| s.text.as_str())
+                        .collect::<String>()
+                })
+                .collect::<Vec<_>>()
+                .join("\n");
+            if text.contains("second live row") && text.contains("$ ") {
+                return snapshot;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "terminal worker never published the synthetic rows: {text:?}"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    #[test]
+    fn live_terminal_selection_and_standard_clipboard_shortcuts() {
+        use super::{drag_terminal_rows, terminal_text_rows};
+
+        let vault = TempVault::new("term-selection");
+        vault
+            .service
+            .create_vault(LIVE_PASSWORD, false)
+            .expect("create vault");
+        let host = vault
+            .service
+            .save_host(
+                HostInput {
+                    label: "term-host".into(),
+                    hostname: "127.0.0.1".into(),
+                    port: 1,
+                    username: "tester".into(),
+                    auth_method: AuthMethod::Password,
+                    key_id: None,
+                    group_id: None,
+                    tags: Vec::new(),
+                    favorite: false,
+                    notes: String::new(),
+                },
+                None,
+            )
+            .expect("host")
+            .id;
+
+        let state = AppState::live_with_service(Arc::clone(&vault.service));
+        let mut rt = live_runtime(state);
+        rt.frame(0.0);
+        offline_updater(&mut rt);
+
+        rt.update(move |s, _| {
+            let rk = s.focus_return_key();
+            let _ = s.open_host(host, &rk);
+        });
+        rt.frame(DT);
+        let tab_id = rt.state.tabs[0].id;
+        let pane_id = rt.state.tabs[0]
+            .live
+            .as_ref()
+            .and_then(|live| live.pane_id)
+            .expect("live pane is bound to the tab");
+        assert!(
+            pump_live(&mut rt, 20_000, |s| {
+                matches!(s.tab(tab_id).map(|t| t.status), Some(ConnStatus::Failed))
+            }),
+            "the loopback attempt fails fast and drains its events"
+        );
+        rt.frame(DT);
+
+        // Attach the synthetic terminal grid to the bound live pane and mark the tab connected,
+        // matching the state `live_handle_pane` produces for a real session.
+        let snapshot = synthetic_live_snapshot();
+        rt.update(move |s, _| {
+            let tab = s.tab_mut(tab_id).expect("tab");
+            tab.status = ConnStatus::Connected;
+            if let Some(live) = tab.live.as_mut() {
+                live.snapshot = Some(snapshot.clone());
+            }
+        });
+        rt.frame(DT);
+        rt.frame(DT);
+        assert_eq!(
+            rt.state.tabs[0].live.as_ref().and_then(|live| live.pane_id),
+            Some(pane_id),
+            "the live tab stays bound to its service pane"
+        );
+        let root = format!("term-{tab_id}");
+        assert!(rt.find(&root).is_some(), "live terminal frame renders");
+        // Press the terminal to focus it through the same path a user click takes.
+        rt.click(&root);
+        rt.frame(DT);
+
+        // Every live row is selectable and a mouse drag selects across rows (inside the memo).
+        let rows = terminal_text_rows(&rt, &root);
+        assert!(
+            rows.len() >= 3,
+            "live rows rendered: {:?}",
+            rows.iter().map(|r| &r.text).collect::<Vec<_>>()
+        );
+        assert!(
+            rows[0].text.starts_with("live output row one"),
+            "{:?}",
+            rows[0].text
+        );
+        assert!(
+            rows[1].text.starts_with("second live row"),
+            "{:?}",
+            rows[1].text
+        );
+        drag_terminal_rows(&mut rt, rows[0].rect, rows[1].rect);
+        let expected = format!("{}\n{}", rows[0].text, rows[1].text);
+        let selected = rt
+            .selected_text()
+            .expect("drag selected live terminal text");
+        assert_eq!(selected, expected, "live selection spans both rows");
+        let rows = terminal_text_rows(&rt, &root);
+        assert_eq!(rows[0].selected.as_deref(), Some(rows[0].text.as_str()));
+        assert_eq!(rows[1].selected.as_deref(), Some(rows[1].text.as_str()));
+        assert_eq!(
+            rows[2].selected, None,
+            "rows below the drag stay unselected"
+        );
+
+        // A rebuild for an unrelated toast keeps the memoised grid and the selection.
+        rt.update(|s, _| s.push_toast(ToastKind::Info, "unrelated"));
+        rt.frame(DT);
+        assert_eq!(rt.selected_text().as_deref(), Some(expected.as_str()));
+
+        // Primary copy chord copies ONLY the selection and never runs the buffer copy.
+        rt.update(|s, _| s.toasts.clear());
+        rt.frame(DT);
+        rt.key(KeyEvent {
+            key: Key::Command('c'),
+            mods: Mods {
+                cmd: true,
+                ctrl: true,
+                ..Mods::default()
+            },
+        });
+        rt.frame(DT);
+        let write = rt
+            .take_copy_request()
+            .expect("copy request from Ctrl/Cmd+C");
+        assert_eq!(
+            write.content().text(),
+            expected,
+            "copied the selection, not the buffer"
+        );
+        assert!(
+            rt.state.toasts.iter().any(|t| t.text == "Selection copied"),
+            "toast confirms the copy: {:?}",
+            rt.state.toasts.iter().map(|t| &t.text).collect::<Vec<_>>()
+        );
+        assert!(
+            rt.state
+                .toasts
+                .iter()
+                .all(|t| t.text != "Terminal buffer copied"),
+            "the buffer fallback did not run"
+        );
+        assert!(
+            rt.state.clip.is_empty(),
+            "live mode never duplicates terminal contents into app state"
+        );
+
+        // Ctrl/Cmd+Shift+C with a selection also copies the selection, not the buffer.
+        rt.update(|s, _| s.toasts.clear());
+        rt.frame(DT);
+        rt.key(KeyEvent {
+            key: Key::Command('c'),
+            mods: Mods {
+                shift: true,
+                cmd: true,
+                ctrl: true,
+                ..Mods::default()
+            },
+        });
+        rt.frame(DT);
+        let write = rt
+            .take_copy_request()
+            .expect("copy request from Ctrl/Cmd+Shift+C");
+        assert_eq!(write.content().text(), expected);
+        assert!(rt.state.toasts.iter().any(|t| t.text == "Selection copied"));
+
+        // macOS semantics: Cmd+C arrives as Command('c') with cmd+logo and copies; Ctrl+C arrives
+        // as Text("c") with ctrl and stays a shell key (SIGINT), never a copy.
+        rt.key(KeyEvent {
+            key: Key::Command('c'),
+            mods: Mods {
+                cmd: true,
+                logo: true,
+                ..Mods::default()
+            },
+        });
+        rt.frame(DT);
+        let write = rt.take_copy_request().expect("Cmd+C copies on macOS");
+        assert_eq!(write.content().text(), expected);
+        let mac_ctrl_c = KeyEvent {
+            key: Key::Text("c".into()),
+            mods: Mods {
+                ctrl: true,
+                ..Mods::default()
+            },
+        };
+        assert!(!mac_ctrl_c.is_command('c'), "Ctrl+C is not Cmd+C on macOS");
+        let input = key_event_to_input(&mac_ctrl_c).expect("macOS Ctrl+C maps to the shell");
+        assert_eq!(input.key, TermKey::Char('c'));
+        assert_eq!(input.mods, BMods::CTRL, "macOS Ctrl+C sends SIGINT");
+        rt.key(mac_ctrl_c);
+        rt.frame(DT);
+        assert!(
+            rt.take_copy_request().is_none(),
+            "macOS Ctrl+C with a selection is not a copy"
+        );
+        assert_eq!(rt.selected_text().as_deref(), Some(expected.as_str()));
+
+        // Clearing the selection brings back the plain copy chord's shell meaning: no selection
+        // copy, no buffer copy, nothing written to the clipboard request queue.
+        rt.update(|_, tx| tx.clear_text_selection());
+        rt.frame(DT);
+        assert_eq!(rt.selected_text(), None);
+        rt.update(|s, _| s.toasts.clear());
+        rt.frame(DT);
+        rt.key(KeyEvent {
+            key: Key::Command('c'),
+            mods: Mods {
+                cmd: true,
+                ctrl: true,
+                ..Mods::default()
+            },
+        });
+        rt.frame(DT);
+        assert!(
+            rt.take_copy_request().is_none(),
+            "Ctrl/Cmd+C without a selection must not copy anything"
+        );
+        assert!(
+            rt.state
+                .toasts
+                .iter()
+                .all(|t| t.text != "Selection copied" && t.text != "Terminal buffer copied"),
+            "no copy toast without a selection: {:?}",
+            rt.state.toasts.iter().map(|t| &t.text).collect::<Vec<_>>()
+        );
+
+        // Ctrl/Cmd+Shift+C without a selection still falls back to the buffer copy through the
+        // live service; the hermetic pane has no remote screen, so the service reports it empty.
+        rt.update(|s, _| s.toasts.clear());
+        rt.frame(DT);
+        rt.key(KeyEvent {
+            key: Key::Command('c'),
+            mods: Mods {
+                shift: true,
+                cmd: true,
+                ctrl: true,
+                ..Mods::default()
+            },
+        });
+        rt.frame(DT);
+        assert!(rt.take_copy_request().is_none());
+        assert!(
+            rt.state
+                .toasts
+                .iter()
+                .any(|t| t.text == "Nothing to copy yet"),
+            "buffer fallback reached the live service: {:?}",
+            rt.state.toasts.iter().map(|t| &t.text).collect::<Vec<_>>()
+        );
+
+        // Plain Ctrl/Cmd+V asks Rune for clipboard content instead of sending 0x16 to the shell.
+        rt.update(|s, _| s.toasts.clear());
+        rt.frame(DT);
+        rt.key(KeyEvent {
+            key: Key::Command('v'),
+            mods: Mods {
+                cmd: true,
+                ctrl: true,
+                ..Mods::default()
+            },
+        });
+        rt.frame(DT);
+        let reads = rt.take_clipboard_read_requests();
+        assert_eq!(reads.len(), 1, "Ctrl/Cmd+V requested the clipboard once");
+        assert!(
+            rt.complete_clipboard_read(reads[0].id, ClipboardContent::new("pasted from clipboard")),
+            "clipboard read request settles"
+        );
+        rt.frame(DT);
+        rt.frame(DT);
+        // The paste handler forwarded the clipboard text to the live service pane; the hermetic
+        // pane is not connected in the service, so the service rejects the paste and the UI
+        // reports that exact rejection (empty clipboard would have shown "Clipboard is empty").
+        assert!(
+            rt.state
+                .toasts
+                .iter()
+                .any(|t| t.text.starts_with("Paste failed")
+                    && t.text.contains("terminal is not connected")),
+            "live paste reached AppService::paste for the bound pane: {:?}",
+            rt.state.toasts.iter().map(|t| &t.text).collect::<Vec<_>>()
+        );
+
+        // Ctrl/Cmd+Shift+V uses the same paste path (still no key sent to the shell).
+        rt.update(|s, _| s.toasts.clear());
+        rt.frame(DT);
+        rt.key(KeyEvent {
+            key: Key::Command('v'),
+            mods: Mods {
+                shift: true,
+                cmd: true,
+                ctrl: true,
+                ..Mods::default()
+            },
+        });
+        rt.frame(DT);
+        let reads = rt.take_clipboard_read_requests();
+        assert_eq!(reads.len(), 1, "Ctrl/Cmd+Shift+V also pastes");
+        assert!(rt.complete_clipboard_read_empty(reads[0].id));
+        rt.frame(DT);
+
+        // AltGr (Ctrl+Alt) text on Windows stays shell input: neither paste nor copy shortcuts.
+        rt.key(KeyEvent {
+            key: Key::Text("v".into()),
+            mods: Mods {
+                ctrl: true,
+                alt: true,
+                cmd: true,
+                ..Mods::default()
+            },
+        });
+        rt.frame(DT);
+        rt.key(KeyEvent {
+            key: Key::Command('v'),
+            mods: Mods {
+                ctrl: true,
+                alt: true,
+                cmd: true,
+                ..Mods::default()
+            },
+        });
+        rt.frame(DT);
+        assert!(
+            rt.take_clipboard_read_requests().is_empty(),
+            "AltGr Ctrl+Alt+V never triggers a paste"
+        );
+        let altgr = key_event_to_input(&KeyEvent {
+            key: Key::Text("v".into()),
+            mods: Mods {
+                ctrl: true,
+                alt: true,
+                cmd: true,
+                ..Mods::default()
+            },
+        })
+        .expect("AltGr maps to text");
+        assert_eq!(altgr.key, TermKey::Char('v'));
+        assert_eq!(
+            altgr.mods,
+            BMods::empty(),
+            "AltGr text is typed, not Ctrl+V"
+        );
+
+        // A disconnected live terminal rejects paste without raising a clipboard read.
+        rt.update(move |s, _| {
+            if let Some(tab) = s.tab_mut(tab_id) {
+                tab.status = ConnStatus::Disconnected;
+            }
+            s.toasts.clear();
+        });
+        rt.frame(DT);
+        rt.key(KeyEvent {
+            key: Key::Command('v'),
+            mods: Mods {
+                cmd: true,
+                ctrl: true,
+                ..Mods::default()
+            },
+        });
+        rt.frame(DT);
+        assert!(
+            rt.take_clipboard_read_requests().is_empty(),
+            "disconnected live paste never reads the clipboard or sends anything"
+        );
+        assert!(
+            rt.state
+                .toasts
+                .iter()
+                .any(|t| t.text.contains("Connect to a terminal before pasting")),
+            "disconnected paste explains itself: {:?}",
+            rt.state.toasts.iter().map(|t| &t.text).collect::<Vec<_>>()
+        );
+
+        drop(rt);
+        vault.cleanup();
     }
 
     #[test]

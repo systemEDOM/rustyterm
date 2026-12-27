@@ -7,10 +7,10 @@ seriously. Thank you for reporting responsibly.
 
 | Version | Status | Security fixes |
 |---|---|---|
-| 0.2.x | Supported (`v0.2.0` is the first release) | Best effort while pre-1.0 |
+| 0.2.x | Supported (`v0.2.0` was the first release; `v0.2.1` is current) | Best effort while pre-1.0 |
 | < 0.2 | Never released | Not supported |
 
-`v0.2.0` is the first public release and the only supported line: fixes land on
+`v0.2.1` is the current patch release and `0.2.x` is the only supported line: fixes land on
 `main` and in the next release, and no older line receives backports.
 
 The vault cryptography has **not** had an external audit. The design and threat

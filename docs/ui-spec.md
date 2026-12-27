@@ -239,8 +239,9 @@ ANSI colors are remote-controlled content. The palette aims for legible defaults
 | `Ctrl+T` | New tab (launcher, quick connect focused) | Global |
 | `Ctrl+W` | Close focused pane; if last pane, close tab | Connected panes ask for confirmation |
 | `Ctrl+Tab` / `Ctrl+Shift+Tab` | Next / previous tab | Wraps around |
-| `Ctrl+Shift+C` | Copy terminal selection | Terminal focus only; plain `Ctrl+C` always goes to the remote |
-| `Ctrl+Shift+V` | Paste into terminal | Terminal focus only; multiline confirmation unless bracketed paste |
+| `Ctrl+C` / `Cmd+C` | Copy terminal selection | Terminal focus only; when text is selected copies the selection; with no selection, `Ctrl+C` is sent to the remote as SIGINT |
+| `Ctrl+V` / `Cmd+V` | Paste into terminal | Terminal focus only; multiline confirmation unless bracketed paste |
+| `Ctrl+Shift+C` / `Ctrl+Shift+V` | Copy terminal selection or buffer / paste (compatibility) | Same rules as the primary chords; `Ctrl+Shift+C` falls back to copying the visible buffer when nothing is selected |
 | `Ctrl+Shift+L` | Lock vault now (explicit lock) | Disables keychain unlock |
 | `Ctrl+Shift+E` | Import or export | Opens the Import/Export chooser |
 | `Ctrl+Shift+S` | Toggle Files dock / panel | Active connected session; full-window Files view below 1100 pt |
@@ -445,6 +446,7 @@ Right-side sheet, 420px wide, over the workspace. There is no full scrim: the te
 - Tags: type and press Enter/comma to add; normalize to lowercase without `#`; duplicate tags ignored; max 48 characters each.
 - `Delete host` (edit mode) opens confirmation: "Delete host web-1? Its 2 forwarding rules will also be removed. This can't be undone." `[Delete host]` (danger) `[Cancel]`. If a session for the host is open, the dialog adds "The 1 open session will disconnect."
 - `Esc` closes; if there are unsaved changes, a small confirm bar asks "Discard changes to web-1?" `[Discard]` `[Keep editing]`.
+- Group: optional. The Organization section explains it (`Choose a group to organize hosts in the sidebar, or create one here.`; when none exist, `No groups yet. This host stays ungrouped unless you create a group below.`), shows `No group` + existing groups as selectable chips, and has an inline `New group name` field + `Add group` button (Enter submits). Empty, duplicate (case-insensitive), too-long or control-character names show an inline alert under the row and create nothing. A valid name is persisted (live vault via `AppService::create_group`; demo in-memory), selected for the host automatically, the input is cleared, and a toast/live announcement says "Group added and selected". Cancel/Esc/save discard the group draft; other host fields (including a typed password) are untouched.
 - `Save host` saves, shows a toast confirmation "Host saved", and closes the sheet; focus returns to the host row in the sidebar.
 
 ### 5.7 Keys (key manager)
