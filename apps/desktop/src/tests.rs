@@ -5285,8 +5285,7 @@ mod live {
         // (Rune holds queued file events for one follow-up frame when the tree changed).
         assert!(
             pump_live(&mut rt, 20_000, |s| {
-                matches!(s.live_sftp_status(), SftpStatus::Error(_))
-                    && !s.local_listing_loading()
+                matches!(s.live_sftp_status(), SftpStatus::Error(_)) && !s.local_listing_loading()
             }),
             "the SFTP connect attempt fails on loopback port 1 and the local listing finishes"
         );
