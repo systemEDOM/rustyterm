@@ -1,9 +1,9 @@
-/// RustyTerm promo (v3). A 27.27 s product film for the local-first SSH workspace, in English:
+/// RustyTerm promo (v4). A 27.27 s product film for the local-first SSH workspace, in English:
 /// brand open, tagline, four feature beats over real screenshots and a close with the repository
-/// URL, driven by an original 110 BPM score (12.5 bars, D minor lifting to F major) and a male
-/// English voiceover, mixed and mastered in Bloodshot's sound engine (Score + MixGraph). 960 x 540
-/// points (1920 x 1080 at 2x), 60 fps. Assets: assets/rustyterm/ (+ voice/ narration lines and
-/// assets/fonts/rustyterm/ for Montserrat and JetBrains Mono).
+/// URL, driven by a brand-new 123.75 BPM G-minor score (dark electro / tech-house with a synthwave
+/// heart) and a local Kokoro-82M English voiceover, mixed and mastered in Bloodshot's sound engine
+/// (Score + MixGraph). 960 x 540 points (1920 x 1080 at 2x), 60 fps. Assets: assets/rustyterm/
+/// (+ voice/ narration lines and assets/fonts/rustyterm/ for Montserrat and JetBrains Mono).
 namespace bloodshot.rustyterm_promo
 
 // ── Palette (branding/tokens.json, "Navy & Azure") ──────────────────────────────────────────
@@ -42,10 +42,11 @@ priv const SLOT_WORKSPACE: u32 = 6u32
 priv const SLOT_FILESDOCK: u32 = 7u32
 priv const SLOT_LIGHT: u32 = 8u32
 
-// ── Musical clock: 110 BPM, 12.5 bars = 50 beats, every cut on a half-bar ───────────────────
-// 50 beats x (60 / 110) s = 27.2727 s = 1636.36 frames at 60 fps. Shot boundaries (frames):
-// beat 6 -> 196, beat 12 -> 393, beat 20 -> 655, beat 28 -> 916, beat 36 -> 1178,
-// beat 44 -> 1440, beat 50 -> 1636. The score and the picture share this one clock.
+// ── Picture clock: shot boundaries (frames at 60 fps) ─────────────────────────────────────
+// 196, 393, 655, 916, 1178, 1440, 1636 = 3.267, 6.550, 10.917, 15.267, 19.633, 24.000 and
+// 27.267 s. The v4 score clock (123.75 BPM, cuts on beats 6.75, 13.5, 22.5, 31.5, 40.5 and 49.5)
+// is defined in the score section below; its swells and downbeats land within 6 ms of these
+// frames. The score and the picture share this one clock.
 priv const F_OPEN_END: u64 = 196u64
 priv const F_TAG_END: u64 = 393u64
 priv const F_A_END: u64 = 655u64
@@ -173,7 +174,7 @@ pub struct Rig {
 
 // ── Beats ────────────────────────────────────────────────────────────────────────────────────
 
-/// 0.0-3.27 s (beats 0-6): brand open. Eyebrow, vertical lockup, "by OmSoft".
+/// 0.0-3.27 s (frames 0-196): brand open. Eyebrow, vertical lockup, "by OmSoft".
 priv fn beat_open(r: Rig, t: u64, mut stage: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>) {
     let a_eye = anim(10u64, 44u64, 174u64, 18u64)
     let a_logo = anim(16u64, 54u64, 176u64, 19u64)
@@ -192,7 +193,7 @@ priv fn beat_open(r: Rig, t: u64, mut stage: bloodshot.Stage, mut v: ui.View<blo
     stage.layer_end(v)
 }
 
-/// 3.27-6.55 s (beats 6-12): tagline. "Your infrastructure," / "in your hands." + cursor-bar
+/// 3.27-6.55 s (frames 196-393): tagline. "Your infrastructure," / "in your hands." + cursor-bar
 /// divider + the brand descriptor line.
 priv fn beat_tagline(r: Rig, t: u64, mut stage: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>) {
     let a1 = anim(202u64, 42u64, 365u64, 18u64)
@@ -291,7 +292,7 @@ priv fn chrome(r: Rig, t: u64, mut stage: bloodshot.Stage, mut v: ui.View<bloods
     stage.layer_end(v)
 }
 
-/// 24.0-27.27 s (beats 44-50): close. Eyebrow, horizontal lockup, "by OmSoft", licence line, URL pill.
+/// 24.0-27.27 s (frames 1440-1636): close. Eyebrow, horizontal lockup, "by OmSoft", licence line, URL pill.
 priv fn beat_close(r: Rig, t: u64, mut stage: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>) {
     let a_eye = anim(1440u64, 40u64, 100000u64, 1u64)
     let a_logo = anim(1446u64, 52u64, 100000u64, 1u64)
@@ -382,80 +383,325 @@ impl bloodshot.Painter for Rig {
 }
 
 // ═════════════════════════════════════════════════════════════════════════════════════════════
-// Original score: 110 BPM, 4/4, D minor lifting to F major at the close. 12 bars + a 2-beat
-// final lift (beats 0-50). Harmony (one chord per bar, 4 beats):
-//   bar 1  Dm (open)      bar 2  Bb           bar 3  F            bar 4  Dm (features in)
-//   bar 5  Bb             bar 6  F            bar 7  C            bar 8  Dm
-//   bar 9  Bb             bar 10 F            bar 11 C            bar 12 F (close, lifted)
-// v3 (a touch more aggressive, not EDM): driving four-on-the-floor kick with pickups, backbeat
-// clap + rim, 16th-note closed-hat groove with open-hat lifts, busier grittier sub-bass, brighter
-// arpeggios and a deeper sidechain pump. The signature reverse-reverb swells (beats 6, 12, 20,
-// 28, 36, 44), the two noise risers and the D-minor -> F-major close lift are unchanged from v2.
+// Original score (v4): 123.75 BPM, 4/4, G minor. A brand-new track written from scratch for v4
+// (dark electro / tech-house with a synthwave heart). The clock is re-divided so every picture
+// cut still lands on a 16th note: one 110 BPM beat of v2/v3 equals 1.125 beats here, so the cuts
+// sit on beats 6.75, 13.5, 22.5, 31.5, 40.5 and 49.5 (225 sixteenths = 27.2727 s; the film ends
+// at 27.2667 s). The picture shot boundaries (frames 196, 393, 655, 916, 1178, 1440, 1636) are
+// unchanged.
+//
+// Form (beats):
+//   open         0.00 -  6.75   Gm(add9) pad from silence, hook foreshadow on the bell, soft sub
+//   tagline      6.75 - 13.50   Gm -> Eb: groove-lite, bass hook, hook answer (phrase 2) on bells
+//   Security    13.50 - 22.50   Gm(4) Eb(4) F(1)     full groove + lead hook (phrases 1 + 2) + arp
+//   Connections 22.50 - 31.50   Cm(4) D(5)           hook phrase 2 over D major (F#), open-hat lift
+//   Files       31.50 - 40.50   Eb(4) Gm(4) F(1)     full hook + arp + foley ticks + 32nd fill
+//   Appearance  40.50 - 49.50   Cm(4) Eb(4) F(1)     full hook, riser and 32nd roll into the close
+//   close       49.50 - 56.25   Gm(2) F(2) Gm(2.75)  hook cadence D5 -> G5, choir lift, boom, fade
+//
+// Harmony: G minor (G A Bb C D Eb F), with D major (F#, the harmonic-minor V) in Connections.
+// Voices (all synthesized by the Score DSL, no samples): formant-choir pad (O -> A) over a slow
+// Additive4 FM organ drone; syncopated Reese synth-bass hook (octave leaps, with 16 ms pitch
+// slides); 25% pulse chip lead doubled by a ThreeToOne FM glass pluck playing the hook; Karplus-
+// Strong 16th arpeggio counter-melody; four-on-the-floor kick, backbeat clap + rim, closed 16ths
+// with offbeat open hats, hardware-foley ticks/ratchets/thocks, Glass modal plinks and Membrane
+// modal tom fills with 16th/32nd clap rolls on every turnaround beat. The six reverse-reverb
+// swells crest on the six cuts exactly as in v2/v3 (same pitches, lengths in seconds, gains,
+// brightness and breath).
 // ═════════════════════════════════════════════════════════════════════════════════════════════
-priv const BEAT_NS: u64 = 545_454_545u64
+priv const BEAT_NS: u64 = 484_848_485u64
 
-/// Film-clock nanoseconds at absolute beat `beat` (0 = first downbeat, 1 beat = 60/110 s).
+/// Film-clock nanoseconds at absolute beat `beat` (0 = first downbeat, 1 beat = 60/123.75 s).
 priv fn bn(beat: f32) -> u64 { (beat.to_f64() * BEAT_NS.to_f64() + 0.5).to_u64() }
 
 /// Duration in nanoseconds of `beats` beats.
 priv fn bdur(beats: f32) -> u64 { (beats.to_f64() * BEAT_NS.to_f64() + 0.5).to_u64() }
 
-priv fn rack_pad() -> audio.Rack { audio.Rack.glass_fm_pluck().warm(0.76).bright(0.32).tight(0.44).room(0.52).grit(0.06) }
-priv fn rack_arp() -> audio.Rack { audio.Rack.glass_fm_pluck().tight(0.56).warm(0.50).bright(0.54).room(0.44).grit(0.08) }
-priv fn rack_bell() -> audio.Rack { audio.Rack.glass_fm_pluck().tight(0.50).warm(0.60).bright(0.34).room(0.58).grit(0.04) }
-priv fn rack_bass() -> audio.Rack { audio.Rack.warm_analog_sub().bright(0.52).warm(0.80).grit(0.36).tight(0.74).punch(0.72) }
-priv fn rack_drums() -> audio.Rack { audio.Rack.braun_kit().punch(0.74).bright(0.54).room(0.20).grit(0.14).warm(0.46).tight(0.82) }
+// Picture cuts on the 16th grid: 27, 54, 90, 126, 162 and 198 sixteenths.
+priv const S_TAG: f32 = 6.75
+priv const S_A: f32 = 13.5
+priv const S_B: f32 = 22.5
+priv const S_C: f32 = 31.5
+priv const S_D: f32 = 40.5
+priv const S_CLOSE: f32 = 49.5
+
+priv fn rack_organ() -> audio.Rack { audio.Rack.glass_fm_pluck().with_algo(audio.FmAlgo.Additive4).warm(0.72).bright(0.30).tight(0.42).room(0.50).grit(0.05) }
+priv fn rack_lead() -> audio.Rack { audio.Rack.glass_fm_pluck().with_algo(audio.FmAlgo.ThreeToOne).tight(0.62).warm(0.50).bright(0.54).room(0.44).grit(0.10) }
+priv fn rack_bell() -> audio.Rack { audio.Rack.glass_fm_pluck().tight(0.50).warm(0.62).bright(0.36).room(0.58).grit(0.04) }
+priv fn rack_bass() -> audio.Rack { audio.Rack.warm_analog_sub().punch(0.90).tight(0.86).room(0.0) }
+priv fn rack_drums() -> audio.Rack { audio.Rack.braun_kit().punch(0.80).bright(0.56).room(0.18).grit(0.16).warm(0.44).tight(0.86) }
+priv fn rack_foley() -> audio.Rack { audio.Rack.hardware_foley().punch(0.80).tight(0.86).room(0.16).grit(0.10).bright(0.58) }
 priv fn rack_riser() -> audio.Rack { audio.Rack.tension_riser().bright(0.36) }
 
-/// One slow-bloom FM glass pad chord: micro-detuned carriers spread across the stereo field.
-/// The TwoTwo FM voice is slightly left-leaning and low notes carry the most energy, so the
-/// lowest voice pans right of centre (+0.06 bias, alternating sides) to keep the pad centred.
-priv fn pad_chord(mut sc: audio.Score, at_ns: u64, notes: [f32], vel: f32, attack_ms: f32, decay_mul: f32, detune: f32, spread: f32) {
-    let rack = rack_pad()
+/// Reese synth-bass timbre: solid mono sub under four detuned saws, growl parked above the sub.
+priv fn tone_bass() -> audio.ReeseTone {
+    audio.ReeseTone {
+        cutoff_hz: 760.0
+        resonance: 0.24
+        grit: 0.30
+        warm: 0.60
+        detune_cents: 10.0
+        interval_st: 12.0
+        pair_b_mix: 0.26
+        reese_mix: 0.60
+        sub_mix: 0.92
+        env_amt: 1.3
+    }
+}
+
+// ── Choir chords (4-note open voicings in the choir's 48-74 register) ────────────────────────
+priv fn chord_gm() -> audio.Chord { audio.Chord.from_intervals(55u8, 7, 12, 15, 4u8) }      // G3 D4 G4 Bb4
+priv fn chord_gm_open() -> audio.Chord { audio.Chord.from_intervals(55u8, 7, 12, 19, 4u8) } // G3 D4 G4 D5
+priv fn chord_eb() -> audio.Chord { audio.Chord.from_intervals(51u8, 7, 11, 16, 4u8) }      // Eb3 Bb3 D4 G4
+priv fn chord_cm() -> audio.Chord { audio.Chord.from_intervals(48u8, 7, 12, 15, 4u8) }      // C3 G3 C4 Eb4
+priv fn chord_d() -> audio.Chord { audio.Chord.from_intervals(50u8, 7, 12, 16, 4u8) }       // D3 A3 D4 F#4
+priv fn chord_f() -> audio.Chord { audio.Chord.from_intervals(53u8, 7, 12, 16, 4u8) }       // F3 C4 F4 A4
+
+/// Slow Additive4 FM organ drone chord: micro-detuned partials spread left/right.
+priv fn organ_chord(mut sc: audio.Score, at_beat: f32, notes: [f32], vel: f32, attack_ms: f32, decay_mul: f32) {
+    let rack = rack_organ()
     let n = notes.len
     for i in 0..n {
-        let side = if (i & 1u64) == 0u64 { spread * 0.80 } else { 0.0 - spread * 0.80 }
-        let pan = if n > 1u64 { 0.17 + side } else { 0.17 }
-        let det = if (i & 1u64) == 0u64 { detune } else { 0.0 - detune }
-        sc.glass(audio.GlassSpec {
-            rack, at_ns, midi: notes[i], vel, pan, attack_ms, decay_mul, detune_cents: det
+        let side: f32 = if (i & 1u64) == 0u64 { 0.34 } else { 0.0 - 0.34 }
+        let det: f32 = if (i & 1u64) == 0u64 { 3.5 } else { 0.0 - 3.5 }
+        let pan: f32 = if n > 1u64 { side } else { 0.0 }
+        sc.glass(audio.GlassSpec { rack, at_ns: bn(at_beat), midi: notes[i], vel: vel * 0.68, pan, attack_ms, decay_mul, detune_cents: det })
+    }
+}
+
+/// One pad chord: formant choir (O morphing to A) over an organ drone, both hitting on `at_beat`.
+priv fn pad_seg(mut sc: audio.Score, at_beat: f32, len_beats: f32, choir: audio.Chord, organ: [f32], choir_vel: f32, organ_vel: f32, organ_attack_ms: f32, organ_decay_mul: f32) {
+    sc.vocal_chord_ns(bn(at_beat), bdur(len_beats), choir, audio.Vowel.O, audio.Vowel.A, choir_vel * 2.85, 16.0)
+    organ_chord(mut sc, at_beat, organ, organ_vel, organ_attack_ms, organ_decay_mul)
+}
+
+// ── Reese synth-bass hook ────────────────────────────────────────────────────────────────────
+priv fn bass_hit(mut sc: audio.Score, at_beat: f32, dur_beats: f32, midi: f32, vel: f32, glide_ms: f32) {
+    sc.reese_note(audio.ReeseSpec {
+        rack: rack_bass(), at_ns: bn(at_beat), dur_ns: bdur(dur_beats), midi, vel: vel * 0.64, glide_ms
+        tone: tone_bass(), dive_oct: 0.0
+    })
+}
+
+/// Four beats of the syncopated Reese bass hook on chord root `root` (MIDI): eight offbeat 16ths on
+/// beats 0.5, 0.75, 1.5, 1.75, 2.5, 2.75, 3.5 and 3.75 — root, root, root, octave, root, third
+/// (minor +3 / major +4), seventh (minor +10 / major fifth +7), octave. The octaves slide in.
+priv fn bass_bar(mut sc: audio.Score, b0: f32, root: f32, minor: bool, vs: f32) {
+    let third: f32 = if minor { 3.0 } else { 4.0 }
+    let top: f32 = if minor { 10.0 } else { 7.0 }
+    bass_hit(mut sc, b0 + 0.50, 0.21, root, 0.96 * vs, 0.0)
+    bass_hit(mut sc, b0 + 0.75, 0.17, root, 0.64 * vs, 0.0)
+    bass_hit(mut sc, b0 + 1.50, 0.21, root, 0.92 * vs, 0.0)
+    bass_hit(mut sc, b0 + 1.75, 0.17, root + 12.0, 0.72 * vs, 16.0)
+    bass_hit(mut sc, b0 + 2.50, 0.21, root, 0.96 * vs, 0.0)
+    bass_hit(mut sc, b0 + 2.75, 0.17, root + third, 0.68 * vs, 0.0)
+    bass_hit(mut sc, b0 + 3.50, 0.21, root + top, 0.88 * vs, 0.0)
+    bass_hit(mut sc, b0 + 3.75, 0.17, root + 12.0, 0.74 * vs, 16.0)
+}
+
+/// One-beat bass pickup on a turnaround chord: the root, then its octave sliding in.
+priv fn bass_pickup(mut sc: audio.Score, a0: f32, root: f32, vs: f32) {
+    bass_hit(mut sc, a0 + 0.50, 0.21, root, 0.92 * vs, 0.0)
+    bass_hit(mut sc, a0 + 0.75, 0.17, root + 12.0, 0.76 * vs, 16.0)
+}
+
+// ── Karplus-Strong 16th arpeggio counter-melody (alternating left/right) ────────────────────
+/// `notes.len` sixteenth-note plucks starting at `b0`, accented on steps 1, 4, 7, 9, 12 and 15.
+priv fn arp_notes(mut sc: audio.Score, b0: f32, notes: [f32], vs: f32) {
+    let vels: [f32; 16] = [0.60, 0.38, 0.44, 0.56, 0.40, 0.36, 0.50, 0.38, 0.58, 0.38, 0.46, 0.54, 0.42, 0.38, 0.52, 0.42]
+    let n = notes.len
+    for i in 0..n {
+        let side: f32 = if (i & 1u64) == 0u64 { 0.0 - 0.40 } else { 0.40 }
+        sc.string_pluck(audio.PluckSpec {
+            at_ns: bn(b0 + i.to_f32() * 0.25), midi: notes[i], vel: vels[i] * vs, pan: side
+            damping: 0.30, bright: 0.60, pick_pos: 0.22, room: 0.26
         })
     }
 }
 
-/// Eight eighth-note FM glass plucks starting at `start_beat`, alternating left/right by `pan_alt`.
-priv fn arp8(mut sc: audio.Score, start_beat: f32, notes: [f32], vels: [f32], pan_alt: f32) {
-    let rack = rack_arp()
-    let n = notes.len
-    for i in 0..n {
-        let side = if (i & 1u64) == 0u64 { 0.0 - pan_alt } else { pan_alt }
-        sc.glass(audio.GlassSpec { rack, at_ns: bn(start_beat + i.to_f32() * 0.5), midi: notes[i], vel: vels[i], pan: 0.17 + side })
+// ── Lead hook: 25% pulse chip lead doubled by a ThreeToOne FM glass pluck ────────────────────
+priv fn lead_note(mut sc: audio.Score, at_beat: f32, dur_beats: f32, midi: f32, vel: f32) {
+    let d = bdur(dur_beats) * 90u64 / 100u64
+    sc.chip_note(audio.ChipSpec {
+        at_ns: bn(at_beat), dur_ns: d, midi, vel, pan: -0.06, wave: audio.ChipWave.Pulse
+        duty: audio.ChipDuty.Duty25, attack_ms: 2.0, decay_ms: 170.0, sustain: 0.68, release_ms: 36.0, room: 0.18
+    })
+    sc.glass(audio.GlassSpec {
+        rack: rack_lead(), at_ns: bn(at_beat), midi, vel: vel * 0.58, pan: 0.10, decay_mul: 1.25, detune_cents: 2.0
+    })
+}
+
+/// Hook phrase 1 (4 beats): D5 Bb4 C5 D5 | F5 Eb5 D5 Bb4 C5.
+priv fn hook_p1(mut sc: audio.Score, b0: f32, vs: f32) {
+    lead_note(mut sc, b0 + 0.0, 0.72, 74.0, 0.56 * vs)
+    lead_note(mut sc, b0 + 0.75, 0.24, 70.0, 0.44 * vs)
+    lead_note(mut sc, b0 + 1.0, 0.48, 72.0, 0.50 * vs)
+    lead_note(mut sc, b0 + 1.5, 0.48, 74.0, 0.54 * vs)
+    lead_note(mut sc, b0 + 2.0, 0.48, 77.0, 0.58 * vs)
+    lead_note(mut sc, b0 + 2.5, 0.24, 75.0, 0.46 * vs)
+    lead_note(mut sc, b0 + 2.75, 0.24, 74.0, 0.44 * vs)
+    lead_note(mut sc, b0 + 3.0, 0.48, 70.0, 0.50 * vs)
+    lead_note(mut sc, b0 + 3.5, 0.48, 72.0, 0.52 * vs)
+}
+
+/// Hook phrase 2 (4 beats): D5 C5 Bb4 A4 | Bb4 C5 D5 F5. Over D major (`d_major`):
+/// D5 C5 A4 F#4 | A4 C5 D5 F#5.
+priv fn hook_p2(mut sc: audio.Score, b0: f32, vs: f32, d_major: bool) {
+    lead_note(mut sc, b0 + 0.0, 0.72, 74.0, 0.56 * vs)
+    lead_note(mut sc, b0 + 0.75, 0.24, 72.0, 0.44 * vs)
+    if d_major {
+        lead_note(mut sc, b0 + 1.0, 0.48, 69.0, 0.50 * vs)
+        lead_note(mut sc, b0 + 1.5, 0.48, 66.0, 0.48 * vs)
+        lead_note(mut sc, b0 + 2.0, 0.48, 69.0, 0.50 * vs)
+        lead_note(mut sc, b0 + 2.5, 0.48, 72.0, 0.52 * vs)
+        lead_note(mut sc, b0 + 3.0, 0.48, 74.0, 0.56 * vs)
+        lead_note(mut sc, b0 + 3.5, 0.48, 78.0, 0.58 * vs)
+    } else {
+        lead_note(mut sc, b0 + 1.0, 0.48, 70.0, 0.50 * vs)
+        lead_note(mut sc, b0 + 1.5, 0.48, 69.0, 0.48 * vs)
+        lead_note(mut sc, b0 + 2.0, 0.48, 70.0, 0.50 * vs)
+        lead_note(mut sc, b0 + 2.5, 0.48, 72.0, 0.52 * vs)
+        lead_note(mut sc, b0 + 3.0, 0.48, 74.0, 0.56 * vs)
+        lead_note(mut sc, b0 + 3.5, 0.48, 77.0, 0.58 * vs)
     }
 }
 
-/// One sparse bell-like FM glass note (open and close) with an optionally stretched decay.
+/// One-beat lead pickup on a turnaround beat: kind 0 = C5 -> D5, kind 1 = A4 -> D5 (over D),
+/// kind 2 = C5 -> D5 -> F5 (rising into the close).
+priv fn hook_pickup(mut sc: audio.Score, a0: f32, kind: u64, vs: f32) {
+    if kind == 0u64 {
+        lead_note(mut sc, a0 + 0.0, 0.42, 72.0, 0.50 * vs)
+        lead_note(mut sc, a0 + 0.5, 0.42, 74.0, 0.54 * vs)
+    } else if kind == 1u64 {
+        lead_note(mut sc, a0 + 0.0, 0.42, 69.0, 0.50 * vs)
+        lead_note(mut sc, a0 + 0.5, 0.42, 74.0, 0.54 * vs)
+    } else {
+        lead_note(mut sc, a0 + 0.0, 0.24, 72.0, 0.48 * vs)
+        lead_note(mut sc, a0 + 0.25, 0.24, 74.0, 0.52 * vs)
+        lead_note(mut sc, a0 + 0.5, 0.42, 77.0, 0.58 * vs)
+    }
+}
+
+// ── Soft bell (open and tagline teases) ──────────────────────────────────────────────────────
 priv fn bell_at(mut sc: audio.Score, at_beat: f32, midi: f32, vel: f32, pan: f32, decay_mul: f32) {
-    sc.glass(audio.GlassSpec { rack: rack_bell(), at_ns: bn(at_beat), midi, vel, pan: 0.17 + pan, decay_mul, detune_cents: 1.5 })
+    sc.glass(audio.GlassSpec { rack: rack_bell(), at_ns: bn(at_beat), midi, vel: vel * 0.80, pan, decay_mul, detune_cents: 1.5 })
 }
 
-priv fn bass_note(mut sc: audio.Score, at_beat: f32, dur_beats: f32, midi: f32, vel: f32, glide_ms: f32) {
-    sc.bass_note_ns(rack_bass(), bn(at_beat), bdur(dur_beats), midi, vel, glide_ms)
+/// Hook phrase 2 on the soft bell (the tagline's answer): D5 C5 Bb4 A4 | Bb4 C5 D5 F5.
+priv fn bell_hook_p2(mut sc: audio.Score, b0: f32, vs: f32) {
+    let m: [f32; 8] = [74.0, 72.0, 70.0, 69.0, 70.0, 72.0, 74.0, 77.0]
+    let t: [f32; 8] = [0.0, 0.75, 1.0, 1.5, 2.0, 2.5, 3.0, 3.5]
+    let v: [f32; 8] = [1.0, 0.80, 0.88, 0.84, 0.88, 0.90, 0.96, 1.0]
+    for i in 0..8u64 {
+        let side: f32 = if (i & 1u64) == 0u64 { 0.0 - 0.12 } else { 0.12 }
+        bell_at(mut sc, b0 + t[i], m[i], 0.56 * v[i] * vs, side, 1.15)
+    }
 }
 
-/// One bar of the driving sub-bass groove: root on 1 and 3 (long), short eighths on the "and"
-/// of 1 and 2, a 16th pickup on the "a" of 1 and 2, then the fifth on the "and" of 3.
-priv fn bass_bar(mut sc: audio.Score, bar_beat: f32, root: f32, fifth: f32) {
-    bass_note(mut sc, bar_beat + 0.0, 1.15, root, 1.16, 0.0)
-    bass_note(mut sc, bar_beat + 0.75, 0.38, root, 0.74, 0.0)
-    bass_note(mut sc, bar_beat + 1.5, 0.40, root, 0.84, 0.0)
-    bass_note(mut sc, bar_beat + 2.0, 0.95, root, 1.10, 0.0)
-    bass_note(mut sc, bar_beat + 2.75, 0.38, root, 0.76, 0.0)
-    bass_note(mut sc, bar_beat + 3.0, 0.40, root, 0.88, 0.0)
-    bass_note(mut sc, bar_beat + 3.5, 0.42, fifth, 0.96, 0.0)
-}
-
+// ── Drums and percussion ─────────────────────────────────────────────────────────────────────
 priv fn hit(mut sc: audio.Score, rack: audio.Rack, role: audio.PadRole, at_beat: f32, vel: f32, pan: Option<f32>) {
-    sc.drum_hit(audio.DrumSpec { rack, role, at_ns: bn(at_beat), vel, pan })
+    let trim: f32 = match role {
+        audio.PadRole.Kick => 1.0
+        audio.PadRole.Clap => 1.18
+        audio.PadRole.Rim => 1.22
+        audio.PadRole.ClosedHat => 1.28
+        audio.PadRole.OpenHat => 1.28
+        _ => 1.25
+    }
+    sc.drum_hit(audio.DrumSpec { rack, role, at_ns: bn(at_beat), vel: vel * trim, pan })
+}
+
+/// One Membrane modal tom hit for fills.
+priv fn tom(mut sc: audio.Score, at_beat: f32, midi: f32, vel: f32, pan: f32) {
+    sc.modal_hit(audio.ModalSpec { at_ns: bn(at_beat), midi, vel: vel * 1.2, pan, material: audio.ModalMaterial.Membrane, tight: 0.78, bright: 0.42, room: 0.22 })
+}
+
+/// One Glass modal plink accent.
+priv fn plink(mut sc: audio.Score, at_beat: f32, midi: f32, vel: f32, pan: f32) {
+    sc.modal_hit(audio.ModalSpec { at_ns: bn(at_beat), midi, vel: vel * 1.2, pan, material: audio.ModalMaterial.Glass, tight: 0.62, bright: 0.60, room: 0.34 })
+}
+
+/// Nine-beat feature groove anchored at `b0`: four-on-the-floor kick on beats 0..8 (accents on 0,
+/// 4 and 8), backbeat clap + rim on 1, 3, 5 and 7, closed 16th hats with either offbeat open hats
+/// (`open_all`) or closed offbeats and open-hat lifts on 3.5 / 7.5, a foley tick on every "a",
+/// variant accents (0..3) and a turnaround beat 8 with open-hat sizzle plus a clap/tom fill.
+priv fn groove_9(mut sc: audio.Score, kit: audio.Rack, fol: audio.Rack, b0: f32, open_all: bool, variant: u64) {
+    for k in 0..9u64 {
+        let kv: f32 = if k == 0u64 || k == 4u64 || k == 8u64 { 0.95 } else if k == 2u64 || k == 6u64 { 0.84 } else { 0.78 }
+        hit(mut sc, kit, audio.PadRole.Kick, b0 + k.to_f32(), kv, .None)
+    }
+    for k in 0..4u64 {
+        let cb: f32 = b0 + 1.0 + k.to_f32() * 2.0
+        let cv: f32 = if (k & 1u64) == 0u64 { 0.46 } else { 0.50 }
+        hit(mut sc, kit, audio.PadRole.Clap, cb, cv, .Some(0.04))
+        hit(mut sc, kit, audio.PadRole.Rim, cb, 0.24, .Some(-0.12))
+    }
+    let hat_hi: [f32; 4] = [0.46, 0.26, 0.37, 0.30]
+    for k in 0..8u64 {
+        let bb = b0 + k.to_f32()
+        hit(mut sc, kit, audio.PadRole.ClosedHat, bb, hat_hi[0], .Some(0.16))
+        hit(mut sc, kit, audio.PadRole.ClosedHat, bb + 0.25, hat_hi[1], .Some(0.16))
+        if open_all {
+            hit(mut sc, kit, audio.PadRole.OpenHat, bb + 0.5, 0.38, .Some(0.13))
+        } else if k == 3u64 || k == 7u64 {
+            hit(mut sc, kit, audio.PadRole.OpenHat, bb + 0.5, 0.46, .Some(0.13))
+        } else {
+            hit(mut sc, kit, audio.PadRole.ClosedHat, bb + 0.5, hat_hi[2], .Some(0.16))
+        }
+        hit(mut sc, kit, audio.PadRole.ClosedHat, bb + 0.75, hat_hi[3], .Some(0.16))
+        let tside: f32 = if (k & 1u64) == 0u64 { 0.34 } else { 0.0 - 0.34 }
+        hit(mut sc, fol, audio.PadRole.FoleyTick, bb + 0.75, 0.24, .Some(tside))
+    }
+    if variant == 1u64 {
+        hit(mut sc, fol, audio.PadRole.FoleyRatchet, b0 + 1.75, 0.28, .Some(0.30))
+        hit(mut sc, fol, audio.PadRole.FoleyRatchet, b0 + 5.75, 0.30, .Some(0.30))
+        hit(mut sc, kit, audio.PadRole.Rim, b0 + 2.5, 0.24, .Some(-0.16))
+        hit(mut sc, kit, audio.PadRole.Rim, b0 + 6.5, 0.24, .Some(-0.16))
+    } else if variant == 2u64 {
+        hit(mut sc, fol, audio.PadRole.FoleyThock, b0 + 2.75, 0.28, .Some(-0.30))
+        hit(mut sc, fol, audio.PadRole.FoleyRatchet, b0 + 6.75, 0.30, .Some(0.30))
+        plink(mut sc, b0 + 3.5, 79.0, 0.26, 0.32)
+        plink(mut sc, b0 + 7.5, 82.0, 0.24, -0.32)
+    } else if variant == 3u64 {
+        hit(mut sc, fol, audio.PadRole.FoleyRatchet, b0 + 1.75, 0.28, .Some(0.30))
+        hit(mut sc, fol, audio.PadRole.FoleyRatchet, b0 + 3.75, 0.30, .Some(-0.30))
+        hit(mut sc, fol, audio.PadRole.FoleyThock, b0 + 5.75, 0.28, .Some(0.30))
+        hit(mut sc, fol, audio.PadRole.FoleyRatchet, b0 + 7.75, 0.30, .Some(-0.30))
+        hit(mut sc, kit, audio.PadRole.ClosedHat, b0 + 7.875, 0.32, .Some(0.16))
+    }
+    hit(mut sc, kit, audio.PadRole.OpenHat, b0 + 8.0, 0.36, .Some(0.12))
+    if variant == 0u64 {
+        for i in 0..4u64 {
+            hit(mut sc, kit, audio.PadRole.Clap, b0 + 8.0 + i.to_f32() * 0.25, 0.42 + i.to_f32() * 0.045, .Some(0.04))
+        }
+        tom(mut sc, b0 + 8.25, 43.0, 0.42, -0.24)
+        tom(mut sc, b0 + 8.5, 45.0, 0.46, 0.24)
+        tom(mut sc, b0 + 8.75, 50.0, 0.50, 0.0)
+    } else if variant == 1u64 {
+        for i in 0..4u64 {
+            hit(mut sc, kit, audio.PadRole.Clap, b0 + 8.0 + i.to_f32() * 0.25, 0.42 + i.to_f32() * 0.05, .Some(0.04))
+        }
+        hit(mut sc, kit, audio.PadRole.Clap, b0 + 8.625, 0.38, .Some(0.04))
+        hit(mut sc, kit, audio.PadRole.Clap, b0 + 8.875, 0.54, .Some(0.04))
+        tom(mut sc, b0 + 8.0, 43.0, 0.44, -0.24)
+        tom(mut sc, b0 + 8.5, 45.0, 0.46, 0.24)
+        tom(mut sc, b0 + 8.75, 50.0, 0.50, 0.0)
+    } else if variant == 2u64 {
+        for i in 0..8u64 {
+            hit(mut sc, kit, audio.PadRole.Clap, b0 + 8.0 + i.to_f32() * 0.125, 0.36 + i.to_f32() * 0.028, .Some(0.04))
+        }
+        tom(mut sc, b0 + 8.0, 43.0, 0.44, -0.26)
+        tom(mut sc, b0 + 8.5, 46.0, 0.48, 0.26)
+        tom(mut sc, b0 + 8.75, 50.0, 0.52, 0.0)
+    } else {
+        for i in 0..8u64 {
+            hit(mut sc, kit, audio.PadRole.Clap, b0 + 8.0 + i.to_f32() * 0.125, 0.38 + i.to_f32() * 0.028, .Some(0.04))
+        }
+        tom(mut sc, b0 + 8.0, 43.0, 0.46, -0.26)
+        tom(mut sc, b0 + 8.375, 43.0, 0.40, -0.26)
+        tom(mut sc, b0 + 8.5, 45.0, 0.48, 0.26)
+        tom(mut sc, b0 + 8.75, 50.0, 0.54, 0.0)
+    }
 }
 
 /// Reverse-reverb pre-swell cresting exactly on `end_beat`.
@@ -463,122 +709,172 @@ priv fn swell_to(mut sc: audio.Score, end_beat: f32, len_beats: f32, midi: f32, 
     sc.swell(audio.SwellCue { end_ns: bn(end_beat), len_ns: bdur(len_beats), midi, gain_db, bright, breath, t60_s: 2.6 })
 }
 
-/// The complete 27.27 s score (v3: a touch more aggressive than v2), synthesized in the Score
-/// DSL (no samples: `KitBank.empty()`). 110 BPM, D minor lifting to F major at the close.
+/// The complete 27.27 s score (v4: new 123.75 BPM G-minor track), synthesized in the Score DSL
+/// (no samples: `KitBank.empty()`).
 priv fn build_score(dur_ns: u64) -> audio.Score {
-    let sc = audio.Score.new(audio.Groove.straight(110.0), audio.Key.d_minor(), dur_ns)
-    sc.sidechain_pump_db(-3.5)
+    let sc = audio.Score.new(audio.Groove.straight(123.75), audio.Key.minor(7u8), dur_ns)
+    sc.sidechain_pump_db(-3.8)
+    // Music-bed master: -13.0 LUFS / -1.2 dBTP here, then trimmed on the music bus inside MixGraph
+    // so the final score + narration master lands at -14.0 LUFS / -1.5 dBTP (see MIX_* constants).
     sc.master_target(-13.0, -1.2)
-    sc.space(2.8, 24.0, 0.45, 1.05)
+    sc.space(2.6, 20.0, 0.48, 1.0)
     sc.mono_below(120.0)
-    sc.tail_fade(bn(48.25))
+    sc.grit_fx(audio.GritSpec { bits: 16.0, downsample: 1.0, drive: 0.20, chorus_mix: 0.14, chorus_rate_hz: 0.55, chorus_depth_ms: 2.2 })
+    sc.tail_fade(bn(54.5))
 
-    // ── Pads (FM glass drones, one chord per bar) ───────────────────────────────────────────
-    // bar 1  Dm   bar 2  Bb   bar 3  F    | bar 4  Dm   bar 5  Bb   bar 6  F    bar 7  C
-    // bar 8  Dm   bar 9  Bb   bar 10 F    | bar 11 C    bar 12 F (lift, 6 voices)
-    pad_chord(mut sc, bn(0.25), [50.0, 57.0, 65.0, 72.0], 0.16, 900.0, 8.0, 4.0, 0.36)
-    pad_chord(mut sc, bn(4.0), [46.0, 53.0, 62.0, 69.0], 0.16, 520.0, 7.0, 4.0, 0.36)
-    pad_chord(mut sc, bn(8.0), [53.0, 60.0, 65.0, 69.0], 0.165, 460.0, 6.5, 4.0, 0.36)
-    pad_chord(mut sc, bn(12.0), [50.0, 57.0, 65.0, 72.0], 0.165, 150.0, 5.2, 3.0, 0.34)
-    pad_chord(mut sc, bn(16.0), [46.0, 53.0, 62.0, 69.0], 0.165, 140.0, 5.0, 3.0, 0.34)
-    pad_chord(mut sc, bn(20.0), [53.0, 60.0, 65.0, 69.0], 0.165, 140.0, 5.0, 3.0, 0.34)
-    pad_chord(mut sc, bn(24.0), [48.0, 55.0, 64.0, 67.0], 0.17, 140.0, 5.0, 3.0, 0.34)
-    pad_chord(mut sc, bn(28.0), [50.0, 57.0, 65.0, 72.0], 0.175, 140.0, 5.0, 3.0, 0.34)
-    pad_chord(mut sc, bn(32.0), [46.0, 53.0, 62.0, 69.0], 0.175, 140.0, 5.0, 3.0, 0.34)
-    pad_chord(mut sc, bn(36.0), [53.0, 60.0, 65.0, 69.0], 0.175, 140.0, 5.0, 3.0, 0.34)
-    pad_chord(mut sc, bn(40.0), [48.0, 55.0, 64.0, 67.0, 74.0], 0.17, 140.0, 5.0, 3.0, 0.34)
-    pad_chord(mut sc, bn(44.0), [53.0, 60.0, 65.0, 69.0, 72.0, 77.0], 0.21, 260.0, 10.0, 4.0, 0.38)
+    // ── Pads: formant choir (O -> A) over a slow Additive4 organ drone, one chord per change ──
+    pad_seg(mut sc, 0.25, 6.5, chord_gm(), [43.0, 50.0, 57.0, 62.0], 0.180, 0.200, 900.0, 8.0)          // open: Gm(add9)
+    pad_seg(mut sc, S_TAG, 4.0, chord_gm(), [43.0, 50.0, 57.0, 62.0], 0.185, 0.160, 420.0, 6.5)         // tagline: Gm
+    pad_seg(mut sc, S_TAG + 4.0, 2.75, chord_eb(), [39.0, 46.0, 55.0, 62.0], 0.190, 0.160, 200.0, 5.5) //          Eb
+    pad_seg(mut sc, S_A, 4.0, chord_gm(), [43.0, 50.0, 57.0, 62.0], 0.185, 0.140, 140.0, 5.0)          // A: Gm
+    pad_seg(mut sc, S_A + 4.0, 4.0, chord_eb(), [39.0, 46.0, 55.0, 62.0], 0.185, 0.140, 140.0, 5.0)    //    Eb
+    pad_seg(mut sc, S_A + 8.0, 1.0, chord_f(), [41.0, 48.0, 53.0, 57.0, 60.0], 0.185, 0.140, 110.0, 4.0) // F
+    pad_seg(mut sc, S_B, 4.0, chord_cm(), [48.0, 55.0, 62.0, 67.0], 0.185, 0.140, 140.0, 5.0)          // B: Cm
+    pad_seg(mut sc, S_B + 4.0, 5.0, chord_d(), [38.0, 45.0, 50.0, 57.0], 0.190, 0.145, 140.0, 5.5)     //    D (held)
+    pad_seg(mut sc, S_C, 4.0, chord_eb(), [39.0, 46.0, 55.0, 62.0], 0.185, 0.140, 140.0, 5.0)          // C: Eb
+    pad_seg(mut sc, S_C + 4.0, 4.0, chord_gm(), [43.0, 50.0, 57.0, 62.0], 0.185, 0.140, 140.0, 5.0)    //    Gm
+    pad_seg(mut sc, S_C + 8.0, 1.0, chord_f(), [41.0, 48.0, 53.0, 57.0, 60.0], 0.185, 0.140, 110.0, 4.0) // F
+    pad_seg(mut sc, S_D, 4.0, chord_cm(), [48.0, 55.0, 62.0, 67.0], 0.190, 0.145, 140.0, 5.0)          // D: Cm
+    pad_seg(mut sc, S_D + 4.0, 4.0, chord_eb(), [39.0, 46.0, 55.0, 62.0], 0.195, 0.145, 140.0, 5.0)    //    Eb
+    pad_seg(mut sc, S_D + 8.0, 1.0, chord_f(), [41.0, 48.0, 53.0, 57.0, 60.0], 0.195, 0.150, 110.0, 4.0) // F
+    pad_seg(mut sc, S_CLOSE, 2.0, chord_gm(), [43.0, 50.0, 57.0, 62.0], 0.205, 0.160, 140.0, 5.0)      // close: Gm
+    pad_seg(mut sc, S_CLOSE + 2.0, 2.0, chord_f(), [41.0, 48.0, 53.0, 57.0, 60.0], 0.210, 0.165, 140.0, 5.5) // F
+    pad_seg(mut sc, S_CLOSE + 4.0, 2.75, chord_gm_open(), [43.0, 50.0, 55.0, 62.0, 67.0, 70.0, 74.0], 0.225, 0.195, 260.0, 9.0) // Gm lift
 
-    // ── Open + tagline: sparse bells, then the arpeggio enters under the tagline ────────────
-    bell_at(mut sc, 0.75, 74.0, 0.50, -0.15, 1.6)
-    bell_at(mut sc, 1.75, 81.0, 0.35, 0.20, 1.6)
-    bell_at(mut sc, 2.75, 77.0, 0.37, -0.20, 1.6)
-    bell_at(mut sc, 3.5, 74.0, 0.33, 0.15, 1.4)
-    bell_at(mut sc, 4.25, 77.0, 0.42, -0.12, 1.4)
-    bell_at(mut sc, 5.25, 74.0, 0.35, 0.18, 1.4)
-    bell_at(mut sc, 5.75, 69.0, 0.33, -0.20, 1.4)
-    arp8(mut sc, 6.0, [70.0, 74.0, 77.0, 74.0], [0.52, 0.44, 0.49, 0.44], 0.30)
-    arp8(mut sc, 8.0, [69.0, 72.0, 77.0, 81.0, 77.0, 72.0, 69.0, 72.0], [0.50, 0.46, 0.55, 0.60, 0.52, 0.46, 0.49, 0.58], 0.30)
-
-    // ── Feature beats: 8th-note glass arpeggios, two bars per chord pair ───────────────────
-    // A (Dm, Bb)
-    arp8(mut sc, 12.0, [74.0, 77.0, 81.0, 77.0, 74.0, 69.0, 65.0, 69.0], [0.80, 0.62, 0.71, 0.59, 0.74, 0.59, 0.66, 0.71], 0.34)
-    arp8(mut sc, 16.0, [70.0, 74.0, 77.0, 74.0, 70.0, 65.0, 70.0, 74.0], [0.80, 0.62, 0.71, 0.59, 0.74, 0.59, 0.66, 0.74], 0.34)
-    // B (F, C)
-    arp8(mut sc, 20.0, [69.0, 72.0, 77.0, 81.0, 77.0, 72.0, 69.0, 72.0], [0.82, 0.63, 0.72, 0.79, 0.66, 0.58, 0.66, 0.71], 0.34)
-    arp8(mut sc, 24.0, [67.0, 72.0, 76.0, 79.0, 76.0, 72.0, 67.0, 72.0], [0.82, 0.63, 0.72, 0.79, 0.66, 0.58, 0.66, 0.74], 0.34)
-    // C (Dm, Bb)
-    arp8(mut sc, 28.0, [69.0, 74.0, 77.0, 81.0, 77.0, 74.0, 69.0, 74.0], [0.80, 0.62, 0.71, 0.79, 0.66, 0.58, 0.66, 0.74], 0.34)
-    arp8(mut sc, 32.0, [70.0, 74.0, 77.0, 82.0, 77.0, 74.0, 70.0, 74.0], [0.80, 0.62, 0.71, 0.79, 0.66, 0.58, 0.66, 0.74], 0.34)
-    // D (F, C with a rising C major top)
-    arp8(mut sc, 36.0, [69.0, 72.0, 77.0, 81.0, 77.0, 72.0, 69.0, 72.0], [0.82, 0.66, 0.74, 0.80, 0.68, 0.60, 0.66, 0.74], 0.34)
-    arp8(mut sc, 40.0, [72.0, 76.0, 79.0, 84.0, 79.0, 76.0, 72.0, 76.0], [0.80, 0.62, 0.71, 0.80, 0.66, 0.58, 0.66, 0.77], 0.34)
-    // Close (F major lift): high F arpeggio and a final C6/A5 chime at beat 48
-    arp8(mut sc, 44.0, [77.0, 81.0, 84.0, 81.0, 77.0, 81.0, 84.0, 86.0], [0.89, 0.71, 0.78, 0.68, 0.75, 0.66, 0.71, 0.78], 0.36)
-    bell_at(mut sc, 48.0, 84.0, 0.58, 0.14, 2.2)
-    bell_at(mut sc, 48.0, 81.0, 0.48, -0.16, 2.2)
-
-    // ── Sub bass (busier, grittier eighth/sixteenth groove) ─────────────────────────────────
-    bass_note(mut sc, 6.0, 1.9, 34.0, 0.42, 12.0)   // Bb1 under the tagline cut
-    bass_note(mut sc, 8.0, 3.6, 41.0, 0.50, 0.0)    // F2 under bar 3
-    bass_bar(mut sc, 12.0, 38.0, 45.0)              // Dm: D2, A2
-    bass_bar(mut sc, 16.0, 34.0, 41.0)              // Bb: Bb1, F2
-    bass_bar(mut sc, 20.0, 41.0, 48.0)              // F:  F2, C3
-    bass_bar(mut sc, 24.0, 36.0, 43.0)              // C:  C2, G2
-    bass_bar(mut sc, 28.0, 38.0, 45.0)              // Dm
-    bass_bar(mut sc, 32.0, 34.0, 41.0)              // Bb
-    bass_bar(mut sc, 36.0, 41.0, 48.0)              // F
-    bass_bar(mut sc, 40.0, 36.0, 43.0)              // C (ends on G2 -> resolves to F2 at the close)
-    bass_note(mut sc, 44.0, 2.0, 41.0, 1.18, 0.0)   // F2
-    bass_note(mut sc, 46.0, 2.0, 41.0, 1.06, 0.0)   // F2
-    bass_note(mut sc, 48.0, 1.6, 41.0, 0.94, 0.0)   // F2 under the fade
-
-    // ── Drums: driving four-on-the-floor kick, backbeat clap + rim, 16th-note hats ──────────
+    // ── Open (0.25-6.75): hook foreshadow on the soft bell, soft sub, 8th hats ramp ──────────
+    bell_at(mut sc, 0.75, 74.0, 0.50, -0.15, 1.7)
+    bell_at(mut sc, 1.75, 70.0, 0.40, 0.18, 1.7)
+    bell_at(mut sc, 2.75, 72.0, 0.44, -0.18, 1.7)
+    bell_at(mut sc, 3.75, 74.0, 0.48, 0.15, 1.7)
+    bell_at(mut sc, 4.75, 77.0, 0.50, -0.12, 1.6)
+    bell_at(mut sc, 5.75, 74.0, 0.44, 0.18, 1.6)
+    bass_hit(mut sc, 4.0, 2.2, 31.0, 0.44, 0.0)
     let kit = rack_drums()
-    let hat_vel: [f32; 16] = [0.58, 0.34, 0.84, 0.38, 0.60, 0.34, 0.86, 0.40, 0.58, 0.34, 0.84, 0.38, 0.62, 0.36, 0.90, 0.42]
-    for b in 0..8u64 {
-        let bb = 12.0 + b.to_f32() * 4.0
-        // four-on-the-floor kick, accented on beats 1 and 3, with a pickup into the next beat
-        hit(mut sc, kit, audio.PadRole.Kick, bb, 0.92, .None)
-        hit(mut sc, kit, audio.PadRole.Kick, bb + 1.0, 0.70, .None)
-        hit(mut sc, kit, audio.PadRole.Kick, bb + 2.0, 0.88, .None)
-        hit(mut sc, kit, audio.PadRole.Kick, bb + 3.0, 0.74, .None)
-        let pickup: f32 = if (b & 1u64) == 1u64 { 0.52 } else { 0.46 }
-        hit(mut sc, kit, audio.PadRole.Kick, bb + 3.5, pickup, .None)
-        // backbeat clap + rim on 2 and 4
-        hit(mut sc, kit, audio.PadRole.Clap, bb + 1.0, 0.38, .Some(0.05))
-        hit(mut sc, kit, audio.PadRole.Clap, bb + 3.0, 0.42, .Some(0.05))
-        hit(mut sc, kit, audio.PadRole.Rim, bb + 1.0, 0.30, .Some(-0.12))
-        hit(mut sc, kit, audio.PadRole.Rim, bb + 3.0, 0.34, .Some(-0.12))
-        // 16th-note closed hats (offbeat 8ths accented); open-hat lifts replace a hat on the break
-        let open_break = b == 3u64 || b == 5u64 || b == 7u64
-        let open_mid = b >= 6u64
-        for st in 0..16u64 {
-            if open_break && st == 14u64 { continue }
-            if open_mid && st == 6u64 { continue }
-            hit(mut sc, kit, audio.PadRole.ClosedHat, bb + st.to_f32() * 0.25, hat_vel[st], .Some(0.16))
-        }
-        if open_break {
-            hit(mut sc, kit, audio.PadRole.OpenHat, bb + 3.5, 0.82, .Some(0.15))
-        }
-        if open_mid {
-            hit(mut sc, kit, audio.PadRole.OpenHat, bb + 1.5, 0.66, .Some(0.15))
-        }
+    let fol = rack_foley()
+    for i in 0..6u64 {
+        hit(mut sc, kit, audio.PadRole.ClosedHat, 4.0 + i.to_f32() * 0.5, 0.26 + i.to_f32() * 0.035, .Some(0.16))
     }
-    // Close arrival: one kick, an open-hat sizzle and a low boom on beat 44
-    hit(mut sc, kit, audio.PadRole.Kick, 44.0, 0.92, .None)
-    hit(mut sc, kit, audio.PadRole.OpenHat, 44.0, 0.82, .Some(0.10))
-    sc.boom(audio.BoomSpec { at_ns: bn(44.0), midi: 29.0, vel: 0.36, decay_ms: 900.0, punch: 0.45, grit: 0.25, room: 0.55 })
 
-    // ── Transitions: the signature reverse swells (unchanged) + subtle risers, fade-out ─────
-    swell_to(mut sc, 6.0, 1.6, 74.0, -13.0, 0.30, 0.35)    // into the tagline
-    swell_to(mut sc, 12.0, 1.9, 74.0, -8.5, 0.36, 0.35)    // into the feature beats
-    swell_to(mut sc, 20.0, 1.7, 72.0, -11.0, 0.32, 0.35)   // into Connections
-    swell_to(mut sc, 28.0, 1.7, 74.0, -11.0, 0.32, 0.35)   // into Files
-    swell_to(mut sc, 36.0, 1.7, 69.0, -11.0, 0.32, 0.35)   // into Appearance
-    swell_to(mut sc, 44.0, 2.9, 77.0, -6.0, 0.42, 0.30)    // into the lifted close
-    sc.riser_ns(rack_riser(), bn(10.2), bn(12.0), -18.0)
-    sc.riser_ns(rack_riser(), bn(40.0), bn(44.0), -16.0)
+    // ── Tagline (6.75-13.5): groove-lite; the hook's answer (phrase 2) on the soft bell ──────
+    bell_hook_p2(mut sc, S_TAG, 1.0)
+    for k in 0..7u64 {
+        let kv: f32 = if (k & 1u64) == 0u64 { 0.88 } else { 0.74 }
+        hit(mut sc, kit, audio.PadRole.Kick, S_TAG + k.to_f32(), kv, .None)
+    }
+    for k in 0..6u64 {
+        let bb = S_TAG + k.to_f32()
+        let hatch: f32 = 0.30 + k.to_f32() * 0.025
+        hit(mut sc, kit, audio.PadRole.ClosedHat, bb, hatch, .Some(0.16))
+        hit(mut sc, kit, audio.PadRole.ClosedHat, bb + 0.25, hatch * 0.62, .Some(0.16))
+        hit(mut sc, kit, audio.PadRole.ClosedHat, bb + 0.50, hatch * 0.86, .Some(0.16))
+        hit(mut sc, kit, audio.PadRole.ClosedHat, bb + 0.75, hatch * 0.68, .Some(0.16))
+    }
+    hit(mut sc, kit, audio.PadRole.Clap, S_TAG + 1.0, 0.40, .Some(0.04))
+    hit(mut sc, kit, audio.PadRole.Clap, S_TAG + 3.0, 0.44, .Some(0.04))
+    hit(mut sc, kit, audio.PadRole.Clap, S_TAG + 5.0, 0.46, .Some(0.04))
+    hit(mut sc, kit, audio.PadRole.OpenHat, S_TAG + 5.5, 0.46, .Some(0.14))
+    bass_bar(mut sc, S_TAG, 31.0, true, 0.90)
+    bass_hit(mut sc, S_TAG + 4.50, 0.21, 39.0, 0.92, 0.0)
+    bass_hit(mut sc, S_TAG + 4.75, 0.17, 39.0, 0.64, 0.0)
+    bass_hit(mut sc, S_TAG + 5.50, 0.21, 39.0, 0.92, 0.0)
+    bass_hit(mut sc, S_TAG + 5.75, 0.17, 51.0, 0.72, 16.0)
+    bass_hit(mut sc, S_TAG + 6.50, 0.21, 39.0, 0.92, 0.0)
+    arp_notes(mut sc, S_TAG + 4.0, [51.0, 58.0, 63.0, 67.0, 63.0, 58.0, 51.0, 58.0, 51.0, 58.0, 63.0], 0.82)
+    for i in 0..6u64 {
+        hit(mut sc, kit, audio.PadRole.Clap, S_TAG + 6.0 + i.to_f32() * 0.125, 0.34 + i.to_f32() * 0.045, .Some(0.04))
+    }
+    tom(mut sc, S_TAG + 6.25, 43.0, 0.40, -0.22)
+    tom(mut sc, S_TAG + 6.5, 45.0, 0.44, 0.22)
+
+    // ── Feature A · Security (13.5-22.5): Gm(4) Eb(4) F(1) ───────────────────────────────────
+    hook_p1(mut sc, S_A, 1.0)
+    hook_p2(mut sc, S_A + 4.0, 1.0, false)
+    hook_pickup(mut sc, S_A + 8.0, 0u64, 1.0)
+    arp_notes(mut sc, S_A, [55.0, 62.0, 67.0, 70.0, 67.0, 62.0, 55.0, 62.0, 55.0, 62.0, 67.0, 74.0, 70.0, 67.0, 62.0, 67.0], 0.92)
+    arp_notes(mut sc, S_A + 4.0, [51.0, 58.0, 63.0, 67.0, 63.0, 58.0, 51.0, 58.0, 51.0, 58.0, 63.0, 70.0, 67.0, 63.0, 58.0, 63.0], 0.92)
+    arp_notes(mut sc, S_A + 8.0, [53.0, 60.0, 65.0, 69.0], 0.88)
+    bass_bar(mut sc, S_A, 31.0, true, 1.0)
+    bass_bar(mut sc, S_A + 4.0, 39.0, false, 1.0)
+    bass_pickup(mut sc, S_A + 8.0, 41.0, 1.0)
+    groove_9(mut sc, kit, fol, S_A, false, 0u64)
+
+    // ── Feature B · Connections (22.5-31.5): Cm(4) D(5) — phrase 2 over D major (F#) ──────────
+    hook_p1(mut sc, S_B, 1.02)
+    hook_p2(mut sc, S_B + 4.0, 1.04, true)
+    hook_pickup(mut sc, S_B + 8.0, 1u64, 1.04)
+    arp_notes(mut sc, S_B, [48.0, 55.0, 60.0, 63.0, 60.0, 55.0, 48.0, 55.0, 48.0, 55.0, 60.0, 67.0, 63.0, 60.0, 55.0, 60.0], 0.95)
+    arp_notes(mut sc, S_B + 4.0, [50.0, 57.0, 62.0, 66.0, 62.0, 57.0, 50.0, 57.0, 50.0, 57.0, 62.0, 69.0, 66.0, 62.0, 57.0, 62.0], 0.98)
+    arp_notes(mut sc, S_B + 8.0, [50.0, 57.0, 62.0, 66.0], 0.95)
+    bass_bar(mut sc, S_B, 36.0, true, 1.0)
+    bass_bar(mut sc, S_B + 4.0, 38.0, false, 1.02)
+    bass_pickup(mut sc, S_B + 8.0, 38.0, 1.02)
+    groove_9(mut sc, kit, fol, S_B, true, 1u64)
+
+    // ── Feature C · Files (31.5-40.5): Eb(4) Gm(4) F(1) ──────────────────────────────────────
+    hook_p1(mut sc, S_C, 1.04)
+    hook_p2(mut sc, S_C + 4.0, 1.04, false)
+    hook_pickup(mut sc, S_C + 8.0, 0u64, 1.04)
+    arp_notes(mut sc, S_C, [51.0, 58.0, 63.0, 67.0, 63.0, 58.0, 51.0, 58.0, 51.0, 58.0, 63.0, 70.0, 67.0, 63.0, 58.0, 63.0], 0.96)
+    arp_notes(mut sc, S_C + 4.0, [55.0, 62.0, 67.0, 70.0, 67.0, 62.0, 55.0, 62.0, 55.0, 62.0, 67.0, 74.0, 70.0, 67.0, 62.0, 67.0], 0.96)
+    arp_notes(mut sc, S_C + 8.0, [53.0, 60.0, 65.0, 69.0], 0.92)
+    bass_bar(mut sc, S_C, 39.0, false, 1.0)
+    bass_bar(mut sc, S_C + 4.0, 31.0, true, 1.0)
+    bass_pickup(mut sc, S_C + 8.0, 41.0, 1.0)
+    groove_9(mut sc, kit, fol, S_C, true, 2u64)
+
+    // ── Feature D · Appearance (40.5-49.5): Cm(4) Eb(4) F(1) ─────────────────────────────────
+    hook_p1(mut sc, S_D, 1.06)
+    hook_p2(mut sc, S_D + 4.0, 1.06, false)
+    hook_pickup(mut sc, S_D + 8.0, 2u64, 1.08)
+    arp_notes(mut sc, S_D, [48.0, 55.0, 60.0, 63.0, 60.0, 55.0, 48.0, 55.0, 48.0, 55.0, 60.0, 67.0, 63.0, 60.0, 55.0, 60.0], 0.98)
+    arp_notes(mut sc, S_D + 4.0, [51.0, 58.0, 63.0, 67.0, 63.0, 58.0, 51.0, 58.0, 51.0, 58.0, 63.0, 70.0, 67.0, 63.0, 58.0, 63.0], 0.98)
+    arp_notes(mut sc, S_D + 8.0, [53.0, 60.0, 65.0, 69.0], 0.94)
+    bass_bar(mut sc, S_D, 36.0, true, 1.04)
+    bass_bar(mut sc, S_D + 4.0, 39.0, false, 1.04)
+    bass_pickup(mut sc, S_D + 8.0, 41.0, 1.05)
+    groove_9(mut sc, kit, fol, S_D, true, 3u64)
+
+    // ── Close (49.5-56.25): Gm(2) F(2) Gm(2.75) — hook cadence D5 -> G5, choir lift, boom ────
+    hook_p2(mut sc, S_CLOSE, 1.08, false)
+    lead_note(mut sc, S_CLOSE + 4.0, 0.46, 74.0, 0.60)
+    lead_note(mut sc, S_CLOSE + 4.5, 1.70, 79.0, 0.66)
+    bell_at(mut sc, S_CLOSE, 79.0, 0.46, -0.14, 1.7)
+    bell_at(mut sc, S_CLOSE, 74.0, 0.42, 0.14, 1.7)
+    bell_at(mut sc, S_CLOSE + 4.5, 79.0, 0.54, 0.10, 2.2)
+    bell_at(mut sc, S_CLOSE + 4.5, 82.0, 0.42, -0.10, 2.2)
+    bell_at(mut sc, S_CLOSE + 4.5, 86.0, 0.36, 0.04, 2.0)
+    arp_notes(mut sc, S_CLOSE, [55.0, 62.0, 67.0, 70.0, 67.0, 62.0, 55.0, 62.0], 1.0)
+    arp_notes(mut sc, S_CLOSE + 2.0, [53.0, 60.0, 65.0, 69.0, 65.0, 60.0, 53.0, 60.0], 1.0)
+    arp_notes(mut sc, S_CLOSE + 4.0, [55.0, 62.0, 67.0, 70.0, 74.0, 79.0], 0.96)
+    bass_hit(mut sc, S_CLOSE, 1.4, 31.0, 0.94, 0.0)
+    bass_hit(mut sc, S_CLOSE + 2.0, 1.4, 41.0, 0.82, 14.0)
+    bass_hit(mut sc, S_CLOSE + 4.0, 1.6, 31.0, 0.90, 14.0)
+    hit(mut sc, kit, audio.PadRole.Kick, S_CLOSE, 0.96, .None)
+    hit(mut sc, kit, audio.PadRole.Kick, S_CLOSE + 2.0, 0.72, .None)
+    hit(mut sc, kit, audio.PadRole.Kick, S_CLOSE + 4.0, 0.90, .None)
+    hit(mut sc, kit, audio.PadRole.OpenHat, S_CLOSE, 0.52, .Some(0.12))
+    hit(mut sc, kit, audio.PadRole.OpenHat, S_CLOSE + 4.0, 0.44, .Some(0.12))
+    hit(mut sc, kit, audio.PadRole.Clap, S_CLOSE + 1.0, 0.42, .Some(0.04))
+    hit(mut sc, kit, audio.PadRole.Clap, S_CLOSE + 3.0, 0.44, .Some(0.04))
+    for i in 0..16u64 {
+        let hv: f32 = if (i % 4u64) == 0u64 { 0.34 } else if (i % 4u64) == 2u64 { 0.28 } else { 0.22 }
+        hit(mut sc, kit, audio.PadRole.ClosedHat, S_CLOSE + i.to_f32() * 0.25, hv, .Some(0.16))
+    }
+    hit(mut sc, fol, audio.PadRole.FoleyTick, S_CLOSE + 0.75, 0.26, .Some(0.34))
+    hit(mut sc, fol, audio.PadRole.FoleyTick, S_CLOSE + 2.75, 0.26, .Some(-0.34))
+    hit(mut sc, fol, audio.PadRole.FoleyTick, S_CLOSE + 4.75, 0.24, .Some(0.34))
+    sc.boom(audio.BoomSpec { at_ns: bn(S_CLOSE), midi: 31.0, vel: 0.40, decay_ms: 950.0, punch: 0.50, grit: 0.25, room: 0.55 })
+
+    // ── Transitions: the six signature reverse-reverb swells (same pitches, lengths in seconds,
+    // gains, brightness and breath as v2/v3) crest on the six cuts, plus two noise risers ─────
+    swell_to(mut sc, S_TAG, 1.8, 74.0, -13.0, 0.30, 0.35)     // into the tagline
+    swell_to(mut sc, S_A, 2.1375, 74.0, -8.5, 0.36, 0.35)     // into Security
+    swell_to(mut sc, S_B, 1.9125, 72.0, -11.0, 0.32, 0.35)    // into Connections
+    swell_to(mut sc, S_C, 1.9125, 74.0, -11.0, 0.32, 0.35)    // into Files
+    swell_to(mut sc, S_D, 1.9125, 69.0, -11.0, 0.32, 0.35)    // into Appearance
+    swell_to(mut sc, S_CLOSE, 3.2625, 77.0, -6.0, 0.42, 0.30) // into the close
+    sc.riser_ns(rack_riser(), bn(11.75), bn(S_A), -18.0)
+    sc.riser_ns(rack_riser(), bn(46.0), bn(S_CLOSE), -15.5)
 
     sc
 }
@@ -619,7 +915,7 @@ priv fn build_scene(wav_path: str) -> bloodshot.Scene<Rig> needs { std.sys.Fs, b
     let pill_x = (960.0 - pill_w) * 0.5
     let dur = fr(F_END)
 
-    // Original score (v3) -> mastered music bus, then a three-bus MixGraph: dry, centred
+    // Original score (v4) -> mastered music bus, then a three-bus MixGraph: dry, centred
     // narration from seven 48 kHz line assets on the voice bus; music bus lookahead-ducked under
     // speech (DuckConfig); both mastered to -14.0 LUFS with a -1.5 dBTP ceiling and written as
     // the film's 48 kHz stereo WAV, attached on the timeline at 0 ns.
@@ -637,14 +933,16 @@ priv fn build_scene(wav_path: str) -> bloodshot.Scene<Rig> needs { std.sys.Fs, b
         "vo_1_open.wav", "vo_2_tagline.wav", "vo_3_security.wav", "vo_4_connections.wav",
         "vo_5_files.wav", "vo_6_appearance.wav", "vo_7_close.wav"
     ]
+    // Each Kokoro line asset carries 50 ms of leading air, so speech starts at 0.500 s for the
+    // open and 0.250 s after every picture cut (clip starts: cut + 0.200 s).
     let vo_at: [u64] = [
-        bloodshot.ms(500)
-        bn(6.0) + bloodshot.ms(250)
-        bn(12.0) + bloodshot.ms(250)
-        bn(20.0) + bloodshot.ms(250)
-        bn(28.0) + bloodshot.ms(250)
-        bn(36.0) + bloodshot.ms(250)
-        bn(44.0) + bloodshot.ms(250)
+        bloodshot.ms(450)
+        bn(S_TAG) + bloodshot.ms(200)
+        bn(S_A) + bloodshot.ms(200)
+        bn(S_B) + bloodshot.ms(200)
+        bn(S_C) + bloodshot.ms(200)
+        bn(S_D) + bloodshot.ms(200)
+        bn(S_CLOSE) + bloodshot.ms(200)
     ]
     for i in 0..vo_files.len {
         let clip = bloodshot.read_wav("assets/rustyterm/voice/${vo_files[i]}")?
