@@ -10,6 +10,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Developer tooling: opt-in fast local build profiles and recipes (`just ui-fast` / `cargo fast` via `dev-fast`: clean ~3m15s, warm app rebuild ~7 s; `just build-fast` via `release-fast`: clean ~7m37s, warm app rebuild ~4 s, ~38.5 MB binary; `just check-ui`). Default `dev`/`test` profiles and `release` packaging are unchanged; `release-fast` is never packaged or released. See `docs/DEVELOPMENT.md`.
+
+### Fixed
+
+- Supply chain: `Cargo.lock` bumps Linux-only keyring transitive crates `zbus`/`zbus_macros` 5.19.0 → 5.19.1 to pick up the upstream fix for `RUSTSEC-2026-0724` (D-Bus unknown-header-field denial of service; RustSec advisory-db metadata update pending). Windows uses the OS credential store, not `zbus`.
+
 ## [0.2.1] - 2026-12-27
 
 ### Added
