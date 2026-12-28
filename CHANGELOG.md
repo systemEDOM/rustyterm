@@ -16,7 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- Supply chain: `Cargo.lock` bumps Linux-only keyring transitive crates `zbus`/`zbus_macros` 5.19.0 → 5.19.1 to pick up the upstream fix for `RUSTSEC-2026-0724` (D-Bus unknown-header-field denial of service; RustSec advisory-db metadata update pending). Windows uses the OS credential store, not `zbus`.
+- Supply chain: `Cargo.lock` bumps Linux-only keyring transitive crates `zbus`/`zbus_macros` 5.19.0 → 5.19.1 to pick up the upstream fix for `RUSTSEC-2026-0724` (D-Bus unknown-header-field denial of service; Windows uses the OS credential store, not `zbus`). RustSec advisory metadata still lacks the 5.19.1 backport (`rustsec/advisory-db#3841`), so `deny.toml` carries a maintainer-approved temporary ignore with expiry 2027-01-10; remove it once the advisory DB is updated.
 
 ## [0.2.1] - 2026-12-27
 
