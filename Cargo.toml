@@ -75,3 +75,24 @@ panic = "abort"
 # (0.33-0.52 s vs 0.30-0.44 s at opt-level 0) while the dev rebuild grew from ~47 s to ~75 s.
 [profile.dev.package."*"]
 opt-level = 2
+
+# Fast local iteration profile: no dependency optimization and minimal debug info. Use it when
+# compile speed matters more than debug UI fluidity/RAM, e.g.
+# `cargo run --profile dev-fast -p rustyterm` (or `just ui-fast`). It does not affect the default
+# `dev`/`test` profiles (headless evidence and tests keep their existing settings).
+[profile.dev-fast]
+inherits = "dev"
+debug = 0
+incremental = true
+
+[profile.dev-fast.package."*"]
+opt-level = 0
+debug = 0
+
+# Fast optimized local build (manual smoke/performance checks, NOT release artifacts): skips fat
+# LTO and uses parallel codegen units. Release packaging still uses `[profile.release]`.
+[profile.release-fast]
+inherits = "release"
+lto = false
+codegen-units = 16
+opt-level = "s"

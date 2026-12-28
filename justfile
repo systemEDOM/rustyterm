@@ -56,6 +56,18 @@ build:
 ui:
     cargo run -p rustyterm
 
+# Fast-compiling desktop run (unoptimized deps, no debug info; debug UI is slower than `ui`).
+ui-fast:
+    cargo run --profile dev-fast -p rustyterm
+
+# Fast type-check of the desktop crate for quick iteration.
+check-ui:
+    cargo check --profile dev-fast -p rustyterm
+
+# Fast local optimized build (no fat LTO; NOT a release artifact).
+build-fast:
+    cargo build --profile release-fast --locked --no-default-features -p rustyterm
+
 # Headless screenshot of the home screen (UI evidence for PRs).
 ui-snap:
     cargo run -p rustyterm -- --snap target/ui/home.png

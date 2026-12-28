@@ -7,3 +7,4 @@ incremental = true
 
 [alias]
 xt = "run --package xtask --"
+fast = "run --profile dev-fast -p rustyterm"
