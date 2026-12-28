@@ -8,7 +8,13 @@
 [advisories]
 # Vulnerabilities and yanked crates fail the check. Ignore entries must name a
 # RUSTSEC ID or crate and a reason, and need human approval with an expiry.
-ignore = []
+ignore = [
+    # Temporary: zbus 5.19.1 carries the upstream fix for RUSTSEC-2026-0724
+    # (https://github.com/z-galaxy/zbus/pull/2267), but RustSec has not yet
+    # listed the 5.x backport as patched (https://github.com/rustsec/advisory-db/pull/3841).
+    # Approved by the maintainer on 2026-12-27; remove once the advisory DB is updated.
+    { id = "RUSTSEC-2026-0724", reason = "fixed in zbus 5.19.1 (upstream backport zbus#2267); RustSec advisory-db metadata update pending (rustsec/advisory-db#3841); approved by maintainer", expiry = "2027-01-10" },
+]
 
 [licenses]
 # Anything not explicitly allowed below is denied, including unlicensed and
